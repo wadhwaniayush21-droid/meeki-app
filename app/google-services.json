@@ -1,0 +1,76 @@
+{
+  "project_info": {
+    "project_number": "803198036831",
+    "project_id": "gen-lang-client-0350054541",
+    "storage_bucket": "gen-lang-client-0350054541.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:803198036831:android:804194dad8bc6966d4a4ea",
+        "android_client_info": {
+          "package_name": "com.aistudio.keychain"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "803198036831-fg5mfoe0ocj2gig9u63ur1kknqsmdmai.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBCyYXql5ruP9WjeRyH48GQ27KwkV7GPFc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "803198036831-fg5mfoe0ocj2gig9u63ur1kknqsmdmai.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:803198036831:android:f40b4a67674e9f72d4a4ea",
+        "android_client_info": {
+          "package_name": "com.aistudio.keychain.kxtmqr"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "803198036831-v91uirn83lem4vlqucmcoe83cs4st61r.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.keychain.kxtmqr",
+            "certificate_hash": "8acd25d54b2f96e76368ce0f4a021bd95c8e9e78"
+          }
+        },
+        {
+          "client_id": "803198036831-fg5mfoe0ocj2gig9u63ur1kknqsmdmai.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBCyYXql5ruP9WjeRyH48GQ27KwkV7GPFc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "803198036831-fg5mfoe0ocj2gig9u63ur1kknqsmdmai.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

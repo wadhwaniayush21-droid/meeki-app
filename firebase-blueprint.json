@@ -1,0 +1,91 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Synced per-user Keychain companion preferences, emergency info, quiet hours, notification filters, and pet/focus stats.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this profile document."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Optional user display name from Google profile."
+        },
+        "email": {
+          "type": "string",
+          "description": "Optional user email from Google profile."
+        },
+        "emergencyPhone": {
+          "type": "string",
+          "description": "Owner emergency phone number pushed to keychain NVS via CMD:PHONE."
+        },
+        "weatherCity": {
+          "type": "string",
+          "description": "Saved default weather city for Open-Meteo sync."
+        },
+        "quietHoursEnabled": {
+          "type": "boolean",
+          "description": "Whether quiet hours pause notification mirroring."
+        },
+        "quietStartMinutes": {
+          "type": "integer",
+          "description": "Quiet hours start time in minutes since midnight (0..1439)."
+        },
+        "quietEndMinutes": {
+          "type": "integer",
+          "description": "Quiet hours end time in minutes since midnight (0..1439)."
+        },
+        "enabledPackages": {
+          "type": "array",
+          "description": "Bounded list of Android package names allowed to mirror alerts."
+        },
+        "petCountToday": {
+          "type": "integer",
+          "description": "Count of EVT:PETTED interactions recorded today."
+        },
+        "petCountDate": {
+          "type": "string",
+          "description": "ISO date YYYY-MM-DD corresponding to petCountToday."
+        },
+        "focusSessions": {
+          "type": "integer",
+          "description": "Synced Pomodoro focus session count."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on initial profile creation via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated on every write via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "emergencyPhone",
+        "weatherCity",
+        "quietHoursEnabled",
+        "quietStartMinutes",
+        "quietEndMinutes",
+        "enabledPackages",
+        "petCountToday",
+        "petCountDate",
+        "focusSessions",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private per-user Keychain settings and stats document strictly isolated to request.auth.uid == userId."
+    }
+  }
+}

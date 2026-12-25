@@ -1,0 +1,125 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             data.userId == request.auth.uid &&
+             (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 80)) &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+             data.emergencyPhone is string &&
+             data.emergencyPhone.size() <= 32 &&
+             data.weatherCity is string &&
+             data.weatherCity.size() <= 64 &&
+             data.quietHoursEnabled is bool &&
+             data.quietStartMinutes is int &&
+             data.quietStartMinutes >= 0 &&
+             data.quietStartMinutes <= 1439 &&
+             data.quietEndMinutes is int &&
+             data.quietEndMinutes >= 0 &&
+             data.quietEndMinutes <= 1439 &&
+             data.enabledPackages is list &&
+             data.enabledPackages.size() <= 30 &&
+             (data.enabledPackages.size() == 0 || (data.enabledPackages[0] is string && data.enabledPackages[0].size() <= 100)) &&
+             data.petCountToday is int &&
+             data.petCountToday >= 0 &&
+             data.petCountToday <= 100000 &&
+             data.petCountDate is string &&
+             data.petCountDate.size() <= 16 &&
+             data.focusSessions is int &&
+             data.focusSessions >= 0 &&
+             data.focusSessions <= 100000 &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      // Strictly isolate PII and personal preferences to document owner
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll([
+                         'userId',
+                         'emergencyPhone',
+                         'weatherCity',
+                         'quietHoursEnabled',
+                         'quietStartMinutes',
+                         'quietEndMinutes',
+                         'enabledPackages',
+                         'petCountToday',
+                         'petCountDate',
+                         'focusSessions',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId',
+                         'displayName',
+                         'email',
+                         'emergencyPhone',
+                         'weatherCity',
+                         'quietHoursEnabled',
+                         'quietStartMinutes',
+                         'quietEndMinutes',
+                         'enabledPackages',
+                         'petCountToday',
+                         'petCountDate',
+                         'focusSessions',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName',
+                         'email',
+                         'emergencyPhone',
+                         'weatherCity',
+                         'quietHoursEnabled',
+                         'quietStartMinutes',
+                         'quietEndMinutes',
+                         'enabledPackages',
+                         'petCountToday',
+                         'petCountDate',
+                         'focusSessions',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+  }
+}

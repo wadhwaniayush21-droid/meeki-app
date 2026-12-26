@@ -899,6 +899,11 @@ class KeychainBleManager private constructor(
                 appendLog(BleLogLevel.ERR, "writeCharacteristic rejected: $cmd")
                 return
             }
+            if (writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) {
+                activeWriteDeferred = null
+                delay(40L)
+                return
+            }
             val ok = withTimeoutOrNull(3500L) { deferred.await() } ?: false
             if (!ok) {
                 activeWriteDeferred = null

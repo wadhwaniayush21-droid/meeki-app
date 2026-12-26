@@ -198,6 +198,7 @@ fun FeaturesScreen(
                     }
                     OutlinedButton(
                         onClick = onFetchWeatherGps,
+                        enabled = !weather.isLoading,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.testTag("fetch_weather_gps_button")
                     ) {

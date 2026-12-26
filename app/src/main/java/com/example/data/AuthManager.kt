@@ -52,9 +52,7 @@ object AuthManager {
             onUnauthenticated()
             return
         }
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (_: Exception) {
+        val clientId = resolveWebClientId(context) ?: run {
             onUnauthenticated()
             return
         }
@@ -103,10 +101,8 @@ object AuthManager {
             onAuthError("Google Sign-In is unavailable in this build. Tap Continue offline / Guest mode below to use the app right away.")
             return
         }
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (_: Exception) {
-            onAuthError("Missing default_web_client_id from google-services.json. Use Guest mode or add google-services.json to app/.")
+        val clientId = resolveWebClientId(context) ?: run {
+            onAuthError("Missing Firebase web client config (google-services.json). Tap Continue offline / Guest mode below to use the app right away.")
             return
         }
 
@@ -181,6 +177,15 @@ object AuthManager {
                 .addCredentialOption(fallbackOption)
                 .build()
             credentialManager.getCredential(activity, fallbackRequest).credential
+        }
+    }
+
+    private fun resolveWebClientId(context: Context): String? {
+        return try {
+            val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+            if (resId == 0) null else context.getString(resId).takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
         }
     }
 

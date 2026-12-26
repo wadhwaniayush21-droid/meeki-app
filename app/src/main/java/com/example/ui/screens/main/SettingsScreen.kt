@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Bluetooth
@@ -228,8 +230,8 @@ fun SettingsScreen(
                 SectionHeader(title = "Appearance & Feel")
                 Spacer(Modifier.height(8.dp))
                 SettingSwitchRow(
-                    title = "Dark Theme (Matte Obsidian)",
-                    subtitle = "Switch off for crisp light surface mode",
+                    title = "Dark Theme (Midnight Plum)",
+                    subtitle = "Switch off for soft lavender light mode",
                     checked = settings.darkTheme,
                     onCheckedChange = onToggleDarkTheme
                 )
@@ -381,11 +383,13 @@ fun SettingsScreen(
                             }
                         }
 
+                        val logScrollState = rememberScrollState()
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 120.dp, max = 260.dp)
                                 .background(OledBlack, RoundedCornerShape(12.dp))
+                                .verticalScroll(logScrollState)
                                 .padding(10.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
@@ -396,7 +400,7 @@ fun SettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             } else {
-                                logs.takeLast(18).forEach { entry ->
+                                logs.takeLast(40).forEach { entry ->
                                     val color = when (entry.level) {
                                         BleLogLevel.TX -> MaterialTheme.colorScheme.primary
                                         BleLogLevel.RX -> ext.connected

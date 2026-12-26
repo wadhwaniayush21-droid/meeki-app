@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.AppConstants
 import com.example.core.ConnectionStatus
 import com.example.ui.theme.LocalKeychainColors
 
@@ -183,7 +184,7 @@ fun MascotBadge(
     ) {
         Image(
             painter = painterResource(id = R.drawable.mascot_badge),
-            contentDescription = "Keychain companion mascot",
+            contentDescription = "${AppConstants.APP_NAME} companion mascot",
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )

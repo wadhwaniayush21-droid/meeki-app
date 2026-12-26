@@ -56,7 +56,8 @@ data class ScannedBleDevice(
     val name: String,
     val address: String,
     val rssi: Int,
-    val matchesKeychainService: Boolean
+    val matchesKeychainService: Boolean,
+    val isBonded: Boolean = false
 )
 
 data class NowPlayingState(

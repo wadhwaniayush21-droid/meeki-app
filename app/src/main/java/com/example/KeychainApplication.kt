@@ -4,12 +4,19 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
+import android.util.Log
 import com.example.core.AppConstants
+import com.example.core.SafeFirebase
 
 class KeychainApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        createNotificationChannels()
+        SafeFirebase.tryInitialize(this)
+        try {
+            createNotificationChannels()
+        } catch (t: Throwable) {
+            Log.w("KeychainApp", "Could not create notification channels: ${t.message}")
+        }
     }
 
     private fun createNotificationChannels() {

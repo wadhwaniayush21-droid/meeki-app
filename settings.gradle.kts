@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Keychain"
+rootProject.name = "meeki"
 
 include(":app")

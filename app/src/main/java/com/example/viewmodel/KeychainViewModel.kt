@@ -23,10 +23,9 @@ import com.example.core.WeatherState
 import com.example.data.FirestoreProfileRepository
 import com.example.data.LocalSettingsStore
 import com.example.service.KeychainForegroundService
+import com.example.core.SafeFirebase
 import com.example.service.ReminderScheduler
 import com.example.util.PermissionHelper
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -43,7 +42,13 @@ class KeychainViewModel(application: Application) : AndroidViewModel(application
     private val appContext = application.applicationContext
     val settingsStore = LocalSettingsStore(appContext)
     val bleManager = KeychainBleManager.getInstance(appContext)
-    private val profileRepo by lazy { FirestoreProfileRepository(appContext) }
+    private val profileRepo: FirestoreProfileRepository? by lazy {
+        try {
+            if (SafeFirebase.tryInitialize(appContext)) FirestoreProfileRepository(appContext) else null
+        } catch (_: Throwable) {
+            null
+        }
+    }
 
     val settings: StateFlow<KeychainSettings> = settingsStore.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), KeychainSettings())
@@ -62,14 +67,20 @@ class KeychainViewModel(application: Application) : AndroidViewModel(application
     private val _snackbar = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbar: SharedFlow<String> = _snackbar.asSharedFlow()
 
-    val isBluetoothHardwareAvailable: Boolean
-        get() = PermissionHelper.isBluetoothHardwareAvailable(appContext)
+    private val _isBluetoothHardwareAvailable = MutableStateFlow(PermissionHelper.isBluetoothHardwareAvailable(appContext))
+    val isBluetoothHardwareAvailable: StateFlow<Boolean> = _isBluetoothHardwareAvailable.asStateFlow()
 
-    val isBluetoothEnabled: Boolean
-        get() = PermissionHelper.isBluetoothEnabled(appContext)
+    private val _isBluetoothEnabled = MutableStateFlow(PermissionHelper.isBluetoothEnabled(appContext))
+    val isBluetoothEnabled: StateFlow<Boolean> = _isBluetoothEnabled.asStateFlow()
 
     init {
         refreshPermissions()
+        refreshBluetoothState()
+        viewModelScope.launch {
+            bleManager.userErrors.collect { err ->
+                _snackbar.tryEmit(err)
+            }
+        }
         viewModelScope.launch {
             val saved = settingsStore.current()
             if (saved.demoModeEnabled) {
@@ -92,12 +103,19 @@ class KeychainViewModel(application: Application) : AndroidViewModel(application
 
     fun refreshPermissions() {
         _permissions.value = PermissionHelper.snapshot(appContext)
+        refreshBluetoothState()
     }
 
-    fun syncCloudProfileIfSignedIn(uid: String? = Firebase.auth.currentUser?.uid) {
+    fun refreshBluetoothState() {
+        _isBluetoothHardwareAvailable.value = PermissionHelper.isBluetoothHardwareAvailable(appContext)
+        _isBluetoothEnabled.value = PermissionHelper.isBluetoothEnabled(appContext)
+    }
+
+    fun syncCloudProfileIfSignedIn(uid: String? = SafeFirebase.authOrNull(appContext)?.currentUser?.uid) {
         if (uid.isNullOrBlank()) return
+        val repo = profileRepo ?: return
         viewModelScope.launch {
-            profileRepo.observeProfile(uid).collect { remote ->
+            repo.observeProfile(uid).collect { remote ->
                 if (remote != null) {
                     settingsStore.mergeFromCloud(
                         emergencyPhone = remote.emergencyPhone,
@@ -111,16 +129,17 @@ class KeychainViewModel(application: Application) : AndroidViewModel(application
                         focusSessions = remote.focusSessions
                     )
                 } else {
-                    profileRepo.upsertProfile(settingsStore.current())
+                    repo.upsertProfile(settingsStore.current())
                 }
             }
         }
     }
 
     private fun pushCloudBackup() {
-        if (Firebase.auth.currentUser == null) return
+        if (SafeFirebase.authOrNull(appContext)?.currentUser == null) return
+        val repo = profileRepo ?: return
         viewModelScope.launch {
-            profileRepo.upsertProfile(settingsStore.current())
+            repo.upsertProfile(settingsStore.current())
         }
     }
 

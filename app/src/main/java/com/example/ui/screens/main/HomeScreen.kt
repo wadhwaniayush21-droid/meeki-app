@@ -202,7 +202,7 @@ fun HomeScreen(
                                 color = ext.alert
                             )
                             Text(
-                                text = "Keychain is buzzing. Tap here to stop.",
+                                text = "${AppConstants.APP_NAME} is buzzing. Tap here to stop.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )

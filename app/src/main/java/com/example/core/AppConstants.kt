@@ -6,7 +6,8 @@ import java.util.UUID
  * Single source of truth for brand identity and ESP32-C3 BLE GATT constants.
  */
 object AppConstants {
-    const val APP_NAME = "Keychain"
+    const val APP_NAME = "meeki"
+    const val PREVIOUS_DEVICE_NAME = "Keychain"
     const val LEGACY_DEVICE_NAME = "MIMO"
 
     val SERVICE_UUID: UUID = UUID.fromString("7b8a0001-1234-5678-1234-56789abcdef0")

@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicLong
 
@@ -93,6 +94,9 @@ class KeychainBleManager private constructor(
     private val _hapticEvents = MutableSharedFlow<KeychainHapticEvent>(extraBufferCapacity = 8)
     val hapticEvents: SharedFlow<KeychainHapticEvent> = _hapticEvents.asSharedFlow()
 
+    private val _userErrors = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val userErrors: SharedFlow<String> = _userErrors.asSharedFlow()
+
     private val logIdGen = AtomicLong(1L)
     private val writeChannel = Channel<String>(capacity = Channel.UNLIMITED)
 
@@ -101,10 +105,12 @@ class KeychainBleManager private constructor(
     private var txCharacteristic: BluetoothGattCharacteristic? = null
     private var activeWriteDeferred: CompletableDeferred<Boolean>? = null
     private var readyToWrite = false
+    private var txNotifyRequested = false
     private var userRequestedDisconnect = false
     private var retryAttempt = 0
     private var reconnectJob: Job? = null
     private var scanStopJob: Job? = null
+    private var mtuFallbackJob: Job? = null
     private var demoPulseJob: Job? = null
     private var activeScanCallback: ScanCallback? = null
     private var showAllDevices = false
@@ -215,22 +221,34 @@ class KeychainBleManager private constructor(
     fun startScan(includeAllDevices: Boolean = showAllDevices) {
         showAllDevices = includeAllDevices
         if (!PermissionHelper.hasBluetoothScanPermission(appContext)) {
-            appendLog(BleLogLevel.ERR, "Bluetooth scan permission missing")
+            val msg = "Grant Nearby Bluetooth Devices permission to scan."
+            appendLog(BleLogLevel.ERR, msg)
+            _userErrors.tryEmit(msg)
             return
         }
         val adapter = bluetoothAdapter
-        if (adapter == null || !adapter.isEnabled) {
-            appendLog(BleLogLevel.ERR, "Bluetooth adapter unavailable or disabled")
+        if (adapter == null) {
+            val msg = "Bluetooth hardware unavailable on this device."
+            appendLog(BleLogLevel.ERR, msg)
+            _userErrors.tryEmit(msg)
+            return
+        }
+        if (!adapter.isEnabled) {
+            val msg = "Turn on Bluetooth to scan for ${AppConstants.APP_NAME}."
+            appendLog(BleLogLevel.ERR, msg)
+            _userErrors.tryEmit(msg)
             return
         }
         val scanner = adapter.bluetoothLeScanner
         if (scanner == null) {
-            appendLog(BleLogLevel.ERR, "BLE scanner unavailable")
+            val msg = "BLE scanner unavailable right now. Toggle Bluetooth off/on and retry."
+            appendLog(BleLogLevel.ERR, msg)
+            _userErrors.tryEmit(msg)
             return
         }
 
         stopScan()
-        _scannedDevices.value = emptyList()
+        _scannedDevices.value = loadBondedMatches(adapter, includeAllDevices)
         _isScanning.value = true
         if (_telemetry.value.connectionStatus == ConnectionStatus.DISCONNECTED) {
             _telemetry.update { it.copy(connectionStatus = ConnectionStatus.SCANNING) }
@@ -247,7 +265,14 @@ class KeychainBleManager private constructor(
 
             override fun onScanFailed(errorCode: Int) {
                 _isScanning.value = false
-                appendLog(BleLogLevel.ERR, "BLE scan failed (code=$errorCode)")
+                val reason = when (errorCode) {
+                    SCAN_FAILED_ALREADY_STARTED -> "Scan already running"
+                    SCAN_FAILED_APPLICATION_REGISTRATION_FAILED -> "Bluetooth stack busy — toggle Bluetooth off/on"
+                    SCAN_FAILED_FEATURE_UNSUPPORTED -> "BLE scanning unsupported on this device"
+                    else -> "BLE scan error (code=$errorCode)"
+                }
+                appendLog(BleLogLevel.ERR, reason)
+                _userErrors.tryEmit(reason)
                 if (_telemetry.value.connectionStatus == ConnectionStatus.SCANNING) {
                     _telemetry.update { it.copy(connectionStatus = ConnectionStatus.DISCONNECTED) }
                 }
@@ -259,27 +284,59 @@ class KeychainBleManager private constructor(
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .build()
 
+        // Scan without a strict hardware UUID filter because many ESP32-C3 firmwares place
+        // the 128-bit UUID inside the Scan Response packet or only advertise the device name.
+        // We filter cleanly in software inside handleScanResult().
         try {
-            if (includeAllDevices) {
-                scanner.startScan(null, settings, callback)
-                appendLog(BleLogLevel.SYS, "Scanning all nearby BLE devices...")
-            } else {
-                val serviceFilter = ScanFilter.Builder()
-                    .setServiceUuid(ParcelUuid(AppConstants.SERVICE_UUID))
-                    .build()
-                scanner.startScan(listOf(serviceFilter), settings, callback)
-                appendLog(BleLogLevel.SYS, "Scanning for ${AppConstants.APP_NAME} service UUID...")
-            }
+            scanner.startScan(null, settings, callback)
+            appendLog(
+                BleLogLevel.SYS,
+                if (includeAllDevices) "Scanning all nearby BLE devices..."
+                else "Scanning for ${AppConstants.APP_NAME} (UUID or name)..."
+            )
         } catch (se: SecurityException) {
             _isScanning.value = false
-            appendLog(BleLogLevel.ERR, "Scan blocked by permission: ${se.message}")
+            val msg = "Scan blocked by permission: ${se.message}"
+            appendLog(BleLogLevel.ERR, msg)
+            _userErrors.tryEmit("Bluetooth permission required to scan.")
+            return
+        } catch (ise: IllegalStateException) {
+            _isScanning.value = false
+            val msg = "Bluetooth turned off during scan start."
+            appendLog(BleLogLevel.ERR, msg)
+            _userErrors.tryEmit(msg)
             return
         }
 
         scanStopJob?.cancel()
         scanStopJob = scope.launch {
-            delay(15_000L)
+            delay(18_000L)
             stopScan()
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun loadBondedMatches(adapter: BluetoothAdapter, includeAll: Boolean): List<ScannedBleDevice> {
+        if (!PermissionHelper.hasBluetoothConnectPermission(appContext)) return emptyList()
+        return try {
+            adapter.bondedDevices.orEmpty().mapNotNull { device ->
+                val name = device.name ?: return@mapNotNull null
+                val matchesName = name.contains(AppConstants.APP_NAME, ignoreCase = true) ||
+                    name.contains(AppConstants.PREVIOUS_DEVICE_NAME, ignoreCase = true) ||
+                    name.contains(AppConstants.LEGACY_DEVICE_NAME, ignoreCase = true)
+                if (!includeAll && !matchesName) return@mapNotNull null
+                ScannedBleDevice(
+                    name = name,
+                    address = device.address,
+                    rssi = 0,
+                    matchesKeychainService = matchesName,
+                    isBonded = true
+                )
+            }.sortedByDescending { it.matchesKeychainService }
+        } catch (_: SecurityException) {
+            emptyList()
+        } catch (_: Exception) {
+            emptyList()
         }
     }
 
@@ -299,20 +356,29 @@ class KeychainBleManager private constructor(
         val uuids = result.scanRecord?.serviceUuids.orEmpty()
         val matchesService = uuids.any { it.uuid == AppConstants.SERVICE_UUID }
         val matchesName = name.contains(AppConstants.APP_NAME, ignoreCase = true) ||
+            name.contains(AppConstants.PREVIOUS_DEVICE_NAME, ignoreCase = true) ||
             name.contains(AppConstants.LEGACY_DEVICE_NAME, ignoreCase = true)
 
         if (!showAllDevices && !matchesService && !matchesName) return
 
+        val existing = _scannedDevices.value.firstOrNull { it.address == address }
         val entry = ScannedBleDevice(
-            name = name,
+            name = if (name == "Unknown BLE" && existing != null) existing.name else name,
             address = address,
             rssi = result.rssi,
-            matchesKeychainService = matchesService || matchesName
+            matchesKeychainService = matchesService || matchesName,
+            isBonded = existing?.isBonded ?: (try {
+                PermissionHelper.hasBluetoothConnectPermission(appContext) &&
+                    device.bondState == BluetoothDevice.BOND_BONDED
+            } catch (_: SecurityException) {
+                false
+            })
         )
         _scannedDevices.update { current ->
             (current.filterNot { it.address == address } + entry)
                 .sortedWith(
                     compareByDescending<ScannedBleDevice> { it.matchesKeychainService }
+                        .thenByDescending { it.isBonded }
                         .thenByDescending { it.rssi }
                 )
         }
@@ -341,11 +407,21 @@ class KeychainBleManager private constructor(
     fun connect(address: String, displayName: String? = null) {
         if (address.isBlank()) return
         if (!PermissionHelper.hasBluetoothConnectPermission(appContext)) {
-            appendLog(BleLogLevel.ERR, "BLUETOOTH_CONNECT permission required")
+            val msg = "Grant Nearby Bluetooth Devices permission before connecting."
+            appendLog(BleLogLevel.ERR, msg)
+            _userErrors.tryEmit(msg)
             return
         }
         val adapter = bluetoothAdapter ?: run {
-            appendLog(BleLogLevel.ERR, "Bluetooth hardware unavailable")
+            val msg = "Bluetooth hardware unavailable."
+            appendLog(BleLogLevel.ERR, msg)
+            _userErrors.tryEmit(msg)
+            return
+        }
+        if (!adapter.isEnabled) {
+            val msg = "Turn on Bluetooth before connecting."
+            appendLog(BleLogLevel.ERR, msg)
+            _userErrors.tryEmit(msg)
             return
         }
         demoPulseJob?.cancel()
@@ -360,7 +436,9 @@ class KeychainBleManager private constructor(
         val device = try {
             adapter.getRemoteDevice(address)
         } catch (e: IllegalArgumentException) {
-            appendLog(BleLogLevel.ERR, "Invalid MAC address: $address")
+            val msg = "Invalid MAC address: $address"
+            appendLog(BleLogLevel.ERR, msg)
+            _userErrors.tryEmit(msg)
             return
         }
 
@@ -378,6 +456,7 @@ class KeychainBleManager private constructor(
             }
             if (!settings.autoReconnect || settings.savedDeviceAddress.isBlank()) return@launch
             if (!PermissionHelper.hasBluetoothConnectPermission(appContext)) return@launch
+            if (bluetoothAdapter?.isEnabled != true) return@launch
             if (_telemetry.value.connectionStatus == ConnectionStatus.CONNECTED ||
                 _telemetry.value.connectionStatus == ConnectionStatus.CONNECTING
             ) return@launch
@@ -387,8 +466,10 @@ class KeychainBleManager private constructor(
 
     @SuppressLint("MissingPermission")
     private fun openGatt(device: BluetoothDevice) {
+        val hadPriorGatt = gatt != null
         closeGattCleanly()
         readyToWrite = false
+        txNotifyRequested = false
         _telemetry.update {
             it.copy(
                 connectionStatus = if (retryAttempt == 0) ConnectionStatus.CONNECTING else ConnectionStatus.RECONNECTING,
@@ -397,16 +478,34 @@ class KeychainBleManager private constructor(
             )
         }
         appendLog(BleLogLevel.SYS, "Connecting to ${device.address} (attempt ${retryAttempt + 1})")
-        try {
-            gatt = device.connectGatt(
-                appContext,
-                false,
-                gattCallback,
-                BluetoothDevice.TRANSPORT_LE
-            )
-        } catch (se: SecurityException) {
-            appendLog(BleLogLevel.ERR, "connectGatt blocked: ${se.message}")
-            _telemetry.update { it.copy(connectionStatus = ConnectionStatus.DISCONNECTED) }
+        scope.launch {
+            if (hadPriorGatt || retryAttempt > 0) delay(300L)
+            if (userRequestedDisconnect) return@launch
+            if (bluetoothAdapter?.isEnabled != true) {
+                val msg = "Bluetooth is turned off."
+                appendLog(BleLogLevel.ERR, msg)
+                _userErrors.tryEmit(msg)
+                _telemetry.update { it.copy(connectionStatus = ConnectionStatus.DISCONNECTED) }
+                return@launch
+            }
+            withContext(Dispatchers.Main) {
+                try {
+                    gatt = device.connectGatt(
+                        appContext,
+                        false,
+                        gattCallback,
+                        BluetoothDevice.TRANSPORT_LE
+                    )
+                } catch (se: SecurityException) {
+                    appendLog(BleLogLevel.ERR, "connectGatt blocked: ${se.message}")
+                    _userErrors.tryEmit("Bluetooth Connect permission required.")
+                    _telemetry.update { it.copy(connectionStatus = ConnectionStatus.DISCONNECTED) }
+                } catch (e: Exception) {
+                    appendLog(BleLogLevel.ERR, "connectGatt failed: ${e.message}")
+                    _userErrors.tryEmit("Could not start Bluetooth connection.")
+                    _telemetry.update { it.copy(connectionStatus = ConnectionStatus.DISCONNECTED) }
+                }
+            }
         }
     }
 
@@ -439,6 +538,9 @@ class KeychainBleManager private constructor(
 
     @SuppressLint("MissingPermission")
     private fun closeGattCleanly() {
+        mtuFallbackJob?.cancel()
+        mtuFallbackJob = null
+        txNotifyRequested = false
         val currentGatt = gatt ?: return
         gatt = null
         rxCharacteristic = null
@@ -501,19 +603,33 @@ class KeychainBleManager private constructor(
                         name = lastTargetName ?: AppConstants.APP_NAME
                     )
                 }
-                try {
-                    gatt.discoverServices()
-                } catch (se: SecurityException) {
-                    appendLog(BleLogLevel.ERR, "discoverServices blocked: ${se.message}")
+                scope.launch {
+                    delay(250L) // Settle delay avoids empty service discovery / GATT 133 on real phones
+                    try {
+                        if (gatt === this@KeychainBleManager.gatt) {
+                            gatt.discoverServices()
+                        }
+                    } catch (se: SecurityException) {
+                        appendLog(BleLogLevel.ERR, "discoverServices blocked: ${se.message}")
+                    }
                 }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED || status != BluetoothGatt.GATT_SUCCESS) {
+                val wasReady = readyToWrite
                 readyToWrite = false
                 activeWriteDeferred?.complete(false)
                 activeWriteDeferred = null
                 closeGattCleanly()
                 if (!userRequestedDisconnect) {
-                    saveLastSeenOnDisconnect()
-                    val reason = if (status == 133) "GATT error 133" else "Disconnected (status=$status)"
+                    if (wasReady) saveLastSeenOnDisconnect()
+                    val reason = when (status) {
+                        133 -> "GATT error 133"
+                        8 -> "Link timeout (status=8)"
+                        19 -> "Device disconnected (status=19)"
+                        else -> "Disconnected (status=$status)"
+                    }
+                    if (!wasReady && retryAttempt == 0) {
+                        _userErrors.tryEmit("$reason — retrying connection...")
+                    }
                     scheduleReconnect(reason)
                 } else {
                     _telemetry.update { it.copy(connectionStatus = ConnectionStatus.DISCONNECTED) }
@@ -524,34 +640,52 @@ class KeychainBleManager private constructor(
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
             if (status != BluetoothGatt.GATT_SUCCESS) {
-                appendLog(BleLogLevel.ERR, "Service discovery failed (status=$status)")
+                val msg = "Service discovery failed (status=$status)"
+                appendLog(BleLogLevel.ERR, msg)
+                _userErrors.tryEmit(msg)
                 scheduleReconnect("Service discovery failed")
                 return
             }
             val service = gatt.getService(AppConstants.SERVICE_UUID)
             if (service == null) {
-                appendLog(BleLogLevel.ERR, "Keychain GATT service UUID not found on device")
+                val msg = "Device does not expose the ${AppConstants.APP_NAME} BLE service UUID. Check ESP32-C3 firmware."
+                appendLog(BleLogLevel.ERR, msg)
+                _userErrors.tryEmit(msg)
                 disconnectInternal(userInitiated = true, keepDemo = false)
                 return
             }
             rxCharacteristic = service.getCharacteristic(AppConstants.RX_CHAR_UUID)
             txCharacteristic = service.getCharacteristic(AppConstants.TX_CHAR_UUID)
             if (rxCharacteristic == null || txCharacteristic == null) {
-                appendLog(BleLogLevel.ERR, "RX/TX characteristics missing")
+                val msg = "${AppConstants.APP_NAME} RX/TX characteristics missing on this device."
+                appendLog(BleLogLevel.ERR, msg)
+                _userErrors.tryEmit(msg)
                 disconnectInternal(userInitiated = true, keepDemo = false)
                 return
             }
             appendLog(BleLogLevel.SYS, "Requesting MTU ${AppConstants.BLE_MTU_TARGET}...")
+            mtuFallbackJob?.cancel()
+            mtuFallbackJob = scope.launch {
+                delay(2500L)
+                if (!txNotifyRequested && gatt === this@KeychainBleManager.gatt) {
+                    appendLog(BleLogLevel.SYS, "MTU callback timed out — continuing with default MTU")
+                    enableTxNotifications(gatt)
+                }
+            }
             try {
                 if (!gatt.requestMtu(AppConstants.BLE_MTU_TARGET)) {
+                    mtuFallbackJob?.cancel()
                     enableTxNotifications(gatt)
                 }
             } catch (se: SecurityException) {
+                mtuFallbackJob?.cancel()
                 appendLog(BleLogLevel.ERR, "requestMtu blocked: ${se.message}")
             }
         }
 
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
+            mtuFallbackJob?.cancel()
+            mtuFallbackJob = null
             appendLog(BleLogLevel.SYS, "MTU negotiated: $mtu (status=$status)")
             enableTxNotifications(gatt)
         }
@@ -624,6 +758,8 @@ class KeychainBleManager private constructor(
 
     @SuppressLint("MissingPermission")
     private fun enableTxNotifications(gatt: BluetoothGatt) {
+        if (txNotifyRequested) return
+        txNotifyRequested = true
         val tx = txCharacteristic ?: return
         try {
             gatt.setCharacteristicNotification(tx, true)
@@ -732,16 +868,27 @@ class KeychainBleManager private constructor(
         val deferred = CompletableDeferred<Boolean>()
         activeWriteDeferred = deferred
         appendLog(BleLogLevel.TX, cmd)
+        val writeType = if (
+            (rx.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0
+        ) {
+            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        } else if (
+            (rx.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+        ) {
+            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        } else {
+            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        }
         try {
             val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 currentGatt.writeCharacteristic(
                     rx,
                     payload,
-                    BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                    writeType
                 ) == android.bluetooth.BluetoothStatusCodes.SUCCESS
             } else {
                 @Suppress("DEPRECATION")
-                rx.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                rx.writeType = writeType
                 @Suppress("DEPRECATION")
                 rx.value = payload
                 @Suppress("DEPRECATION")
@@ -781,7 +928,7 @@ class KeychainBleManager private constructor(
                 _hapticEvents.tryEmit(KeychainHapticEvent.Alert)
             }
             line == "EVT:RINGING" -> _telemetry.update {
-                it.copy(callBannerText = it.callBannerText ?: "Keychain ringing...")
+                it.copy(callBannerText = it.callBannerText ?: "${AppConstants.APP_NAME} ringing...")
             }
             line == "EVT:MUTE" -> _telemetry.update { it.copy(callBannerText = "Call muted from keychain") }
             line == "EVT:ACK" || line == "EVT:TIMEOUT" -> _telemetry.update { it.copy(callBannerText = null) }

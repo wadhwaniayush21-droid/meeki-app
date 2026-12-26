@@ -54,10 +54,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.ble.KeychainHapticEvent
 import com.example.core.ConnectionStatus
 import com.example.core.KeychainMode
+import com.example.core.SafeFirebase
 import com.example.data.AuthManager
 import com.example.ui.screens.main.FacesScreen
 import com.example.ui.screens.main.FeaturesScreen
@@ -69,9 +71,7 @@ import com.example.ui.screens.onboarding.PermissionSetupScreen
 import com.example.ui.screens.onboarding.SplashScreen
 import com.example.ui.theme.KeychainTheme
 import com.example.viewmodel.KeychainViewModel
-import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
 
 private const val ROUTE_SPLASH = "splash"
 private const val ROUTE_LOGIN = "login"
@@ -121,16 +121,20 @@ private fun KeychainAppRoot(viewModel: KeychainViewModel) {
     val scannedDevices by viewModel.scannedDevices.collectAsStateWithLifecycle()
     val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
+    val isBtHardwareAvailable by viewModel.isBluetoothHardwareAvailable.collectAsStateWithLifecycle()
+    val isBtEnabled by viewModel.isBluetoothEnabled.collectAsStateWithLifecycle()
     val bleLogs by viewModel.bleLogs.collectAsStateWithLifecycle()
 
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    val firebaseAuth = remember(context) { SafeFirebase.authOrNull(context) }
+    var currentUser by remember(firebaseAuth) { mutableStateOf(firebaseAuth?.currentUser) }
 
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+    DisposableEffect(firebaseAuth) {
+        val auth = firebaseAuth ?: return@DisposableEffect onDispose { }
+        val listener = FirebaseAuth.AuthStateListener { state ->
+            currentUser = state.currentUser
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
     }
 
     LaunchedEffect(currentUser?.uid) {
@@ -172,7 +176,7 @@ private fun KeychainAppRoot(viewModel: KeychainViewModel) {
                     onFinished = {
                         viewModel.refreshPermissions()
                         val hasSession = currentUser != null || settings.guestMode
-                        val hasCorePerms = permissions.bluetoothGranted || !viewModel.isBluetoothHardwareAvailable
+                        val hasCorePerms = permissions.bluetoothGranted || !isBtHardwareAvailable
                         val target = when {
                             !hasSession -> ROUTE_LOGIN
                             !settings.onboardingComplete && !hasCorePerms -> ROUTE_PERMISSIONS
@@ -208,7 +212,7 @@ private fun KeychainAppRoot(viewModel: KeychainViewModel) {
                 val canGoBack = navController.previousBackStackEntry != null
                 PermissionSetupScreen(
                     permissions = permissions,
-                    isBluetoothHardwareAvailable = viewModel.isBluetoothHardwareAvailable,
+                    isBluetoothHardwareAvailable = isBtHardwareAvailable,
                     showBackButton = canGoBack,
                     onRefreshPermissions = { viewModel.refreshPermissions() },
                     onContinueToConnect = {
@@ -242,8 +246,9 @@ private fun KeychainAppRoot(viewModel: KeychainViewModel) {
                 DeviceDiscoveryScreen(
                     devices = scannedDevices,
                     isScanning = isScanning,
-                    isBluetoothHardwareAvailable = viewModel.isBluetoothHardwareAvailable,
-                    isBluetoothEnabled = viewModel.isBluetoothEnabled,
+                    isBluetoothHardwareAvailable = isBtHardwareAvailable,
+                    isBluetoothEnabled = isBtEnabled,
+                    bluetoothPermissionGranted = permissions.bluetoothGranted,
                     hapticsEnabled = settings.hapticsEnabled,
                     showBackButton = canGoBack,
                     onStartScan = { showAll -> viewModel.startBleScan(showAll) },
@@ -260,6 +265,7 @@ private fun KeychainAppRoot(viewModel: KeychainViewModel) {
                             popUpTo(0) { inclusive = true }
                         }
                     },
+                    onRefreshBluetoothState = { viewModel.refreshPermissions() },
                     onBack = if (canGoBack) { { navController.popBackStack() } } else null
                 )
             }
@@ -447,13 +453,14 @@ private fun KeychainAppRoot(viewModel: KeychainViewModel) {
         }
 
         // Snackbar overlay visible on onboarding screens too
+        val backStackEntry by navController.currentBackStackEntryAsState()
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(bottom = 84.dp)
         ) {
-            if (navController.currentDestination?.route != ROUTE_MAIN) {
+            if (backStackEntry?.destination?.route != ROUTE_MAIN) {
                 SnackbarHost(hostState = snackbarHostState)
             }
         }

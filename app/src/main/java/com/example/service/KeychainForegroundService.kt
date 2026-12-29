@@ -30,6 +30,7 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * Android 14/15/16 compliant foreground service (`connectedDevice`) holding the live BLE link,
@@ -207,8 +208,16 @@ class KeychainForegroundService : Service() {
                     val saved = settingsStore.current()
                     val isSilentNow = settingsStore.isSilentActive(saved)
                     val lastSeenText = if (saved.lastSeenLat != null && saved.lastSeenLon != null) {
-                        val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-                        "Last seen near ${String.format(Locale.US, "%.4f, %.4f", saved.lastSeenLat, saved.lastSeenLon)} ($time)."
+                        val stamp = saved.lastSeenMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
+                        val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(stamp))
+                        val accSuffix = saved.lastSeenAccuracyMeters?.let { acc ->
+                            when {
+                                acc <= 100f -> " (±${acc.roundToInt()}m)"
+                                acc < 1000f -> " (~${acc.roundToInt()}m approx)"
+                                else -> " (~${String.format(Locale.US, "%.1f", acc / 1000f)} km approx)"
+                            }
+                        } ?: ""
+                        "Last seen near ${String.format(Locale.US, "%.5f, %.5f", saved.lastSeenLat, saved.lastSeenLon)}$accSuffix at $time."
                     } else {
                         "Tap to reconnect or check your keys."
                     }

@@ -7,6 +7,7 @@ import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.Location
 import android.location.LocationManager
 import android.net.Uri
 import android.nfc.NfcAdapter
@@ -16,6 +17,19 @@ import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.core.PermissionSnapshot
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
+
+data class ResolvedLocation(
+    val lat: Double,
+    val lon: Double,
+    val accuracyMeters: Float?,
+    val timeMillis: Long
+)
 
 object PermissionHelper {
 
@@ -107,8 +121,15 @@ object PermissionHelper {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    fun hasLocationPermission(context: Context): Boolean {
+    fun hasPreciseLocationPermission(context: Context): Boolean {
         return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun hasLocationPermission(context: Context): Boolean {
+        return hasPreciseLocationPermission(context) || ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.ACCESS_COARSE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
@@ -154,6 +175,7 @@ object PermissionHelper {
         callLogGranted = hasCallLogPermission(context),
         contactsGranted = hasContactsPermission(context),
         locationGranted = hasLocationPermission(context),
+        preciseLocationGranted = hasPreciseLocationPermission(context),
         dndPolicyGranted = hasDndPolicyAccess(context)
     )
 
@@ -232,25 +254,125 @@ object PermissionHelper {
         }
     }
 
+    /**
+     * Fetches a fresh single location fix (High Accuracy when Precise Location is granted,
+     * Balanced otherwise) with a bounded timeout, falling back to the best-scored cached fix.
+     */
     @SuppressLint("MissingPermission")
-    fun getBestLastKnownLocation(context: Context): Pair<Double, Double>? {
+    suspend fun getAccurateLocation(context: Context, timeoutMs: Long = 5_000L): ResolvedLocation? {
         if (!hasLocationPermission(context)) return null
-        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
-        val providers = listOf(
-            LocationManager.NETWORK_PROVIDER,
-            LocationManager.PASSIVE_PROVIDER,
-            LocationManager.GPS_PROVIDER
-        )
-        for (provider in providers) {
-            try {
-                val loc = lm.getLastKnownLocation(provider)
-                if (loc != null) return loc.latitude to loc.longitude
-            } catch (_: SecurityException) {
-                return null
-            } catch (_: Exception) {
-                // Continue trying other providers
+        val fused = try {
+            LocationServices.getFusedLocationProviderClient(context)
+        } catch (_: Exception) {
+            null
+        }
+        val fresh = if (fused != null) {
+            val priority = if (hasPreciseLocationPermission(context)) {
+                Priority.PRIORITY_HIGH_ACCURACY
+            } else {
+                Priority.PRIORITY_BALANCED_POWER_ACCURACY
+            }
+            withTimeoutOrNull(timeoutMs) {
+                suspendCancellableCoroutine<Location?> { cont ->
+                    val cts = CancellationTokenSource()
+                    cont.invokeOnCancellation { cts.cancel() }
+                    try {
+                        fused.getCurrentLocation(priority, cts.token)
+                            .addOnSuccessListener { loc ->
+                                if (cont.isActive) cont.resume(loc)
+                            }
+                            .addOnFailureListener {
+                                if (cont.isActive) cont.resume(null)
+                            }
+                    } catch (_: SecurityException) {
+                        if (cont.isActive) cont.resume(null)
+                    } catch (_: Exception) {
+                        if (cont.isActive) cont.resume(null)
+                    }
+                }
+            }
+        } else null
+
+        if (fresh != null) {
+            return ResolvedLocation(
+                lat = fresh.latitude,
+                lon = fresh.longitude,
+                accuracyMeters = if (fresh.hasAccuracy()) fresh.accuracy else null,
+                timeMillis = fresh.time.takeIf { it > 0L } ?: System.currentTimeMillis()
+            )
+        }
+
+        val fusedLast = if (fused != null) {
+            withTimeoutOrNull(1_200L) {
+                suspendCancellableCoroutine<Location?> { cont ->
+                    try {
+                        fused.lastLocation
+                            .addOnSuccessListener { loc -> if (cont.isActive) cont.resume(loc) }
+                            .addOnFailureListener { if (cont.isActive) cont.resume(null) }
+                    } catch (_: Exception) {
+                        if (cont.isActive) cont.resume(null)
+                    }
+                }
+            }
+        } else null
+
+        return getBestLastKnownLocationWithMeta(context, fusedLast)
+    }
+
+    /**
+     * Scores all available cached fixes (Fused + GPS + Network + Passive):
+     * prefers fresh fixes (< 2 min old) and breaks ties by lowest accuracy error in meters.
+     */
+    @SuppressLint("MissingPermission")
+    fun getBestLastKnownLocationWithMeta(
+        context: Context,
+        extraCandidate: Location? = null
+    ): ResolvedLocation? {
+        if (!hasLocationPermission(context)) return null
+        val candidates = mutableListOf<Location>()
+        if (extraCandidate != null) candidates.add(extraCandidate)
+
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        if (lm != null) {
+            val providers = listOf(
+                LocationManager.GPS_PROVIDER,
+                LocationManager.NETWORK_PROVIDER,
+                LocationManager.PASSIVE_PROVIDER
+            )
+            for (provider in providers) {
+                try {
+                    val loc = lm.getLastKnownLocation(provider)
+                    if (loc != null) candidates.add(loc)
+                } catch (_: SecurityException) {
+                    return null
+                } catch (_: Exception) {
+                    // Continue checking other providers
+                }
             }
         }
-        return null
+        if (candidates.isEmpty()) return null
+
+        val now = System.currentTimeMillis()
+        val twoMinutesMs = 2L * 60L * 1000L
+        val best = candidates.minByOrNull { loc ->
+            val ageMs = (now - loc.time).coerceAtLeast(0L)
+            val isStale = loc.time <= 0L || ageMs > twoMinutesMs
+            val accuracy = if (loc.hasAccuracy()) loc.accuracy else 5_000f
+            // Heavily penalize stale fixes so a recent 15m fix always beats an old cell fix
+            val stalenessPenalty = if (isStale) 100_000f + (ageMs / 60_000f) * 500f else 0f
+            stalenessPenalty + accuracy
+        } ?: return null
+
+        return ResolvedLocation(
+            lat = best.latitude,
+            lon = best.longitude,
+            accuracyMeters = if (best.hasAccuracy()) best.accuracy else null,
+            timeMillis = best.time.takeIf { it > 0L } ?: now
+        )
+    }
+
+    fun getBestLastKnownLocation(context: Context): Pair<Double, Double>? {
+        val loc = getBestLastKnownLocationWithMeta(context) ?: return null
+        return loc.lat to loc.lon
     }
 }

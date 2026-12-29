@@ -40,7 +40,11 @@ import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.WbSunny
-import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Battery2Bar
+import androidx.compose.material.icons.rounded.Battery4Bar
+import androidx.compose.material.icons.rounded.Battery6Bar
+import androidx.compose.material.icons.rounded.BatteryAlert
+import androidx.compose.material.icons.rounded.BatteryFull
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -96,6 +100,7 @@ import com.example.ui.theme.LocalKeychainColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -172,9 +177,13 @@ fun HomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.BatteryChargingFull,
-                                    contentDescription = "Battery level",
-                                    tint = if (telemetry.batteryPercent <= 20) ext.alert else ext.connected,
+                                    imageVector = batteryIcon(telemetry.batteryPercent),
+                                    contentDescription = "Battery level ${telemetry.batteryPercent}%",
+                                    tint = when {
+                                        telemetry.batteryPercent <= 20 -> ext.alert
+                                        telemetry.batteryPercent <= 40 -> ext.warning
+                                        else -> ext.connected
+                                    },
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
@@ -621,24 +630,44 @@ fun HomeScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                             Column {
+                                val hasPin = settings.lastSeenLat != null && settings.lastSeenLon != null
+                                val accuracy = settings.lastSeenAccuracyMeters
+                                val isApprox = accuracy != null && accuracy > 100f
                                 Text(
-                                    text = if (settings.lastConnectedMillis > 0L) {
-                                        "Last connected ${formatTime(settings.lastConnectedMillis)}"
-                                    } else {
-                                        "No previous connection yet"
+                                    text = when {
+                                        hasPin && settings.lastSeenMillis > 0L ->
+                                            "Last disconnected ${formatTime(settings.lastSeenMillis)}"
+                                        settings.lastConnectedMillis > 0L ->
+                                            "Last connected ${formatTime(settings.lastConnectedMillis)}"
+                                        else ->
+                                            "No previous connection yet"
                                     },
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = if (settings.lastSeenLat != null && settings.lastSeenLon != null) {
-                                        String.format(Locale.US, "%.4f, %.4f", settings.lastSeenLat, settings.lastSeenLon)
+                                    text = if (hasPin) {
+                                        val coords = String.format(
+                                            Locale.US,
+                                            "%.5f, %.5f",
+                                            settings.lastSeenLat,
+                                            settings.lastSeenLon
+                                        )
+                                        val accLabel = accuracy?.let { " · ${formatAccuracy(it)}" } ?: ""
+                                        "$coords$accLabel"
                                     } else {
                                         "Last-seen pin saves on disconnect with Location"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (hasPin && isApprox) ext.warning else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                if (hasPin && isApprox) {
+                                    Text(
+                                        text = "Enable Precise Location for street-level pins",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                         if (settings.lastSeenLat != null && settings.lastSeenLon != null) {
@@ -949,6 +978,24 @@ private fun modeIcon(mode: KeychainMode): ImageVector = when (mode) {
     KeychainMode.MUSIC -> Icons.Outlined.MusicNote
     KeychainMode.FOCUS -> Icons.Outlined.Timer
     KeychainMode.GAME -> Icons.Outlined.SportsEsports
+}
+
+private fun batteryIcon(percent: Int): ImageVector = when {
+    percent <= 15 -> Icons.Rounded.BatteryAlert
+    percent <= 30 -> Icons.Rounded.Battery2Bar
+    percent <= 55 -> Icons.Rounded.Battery4Bar
+    percent <= 80 -> Icons.Rounded.Battery6Bar
+    else -> Icons.Rounded.BatteryFull
+}
+
+private fun formatAccuracy(meters: Float): String {
+    return if (meters <= 100f) {
+        "±${meters.roundToInt()}m"
+    } else if (meters < 1000f) {
+        "~${meters.roundToInt()}m (Approx)"
+    } else {
+        "~${String.format(Locale.US, "%.1f", meters / 1000f)} km (Approx)"
+    }
 }
 
 private fun formatTime(millis: Long): String {

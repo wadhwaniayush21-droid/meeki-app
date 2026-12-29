@@ -584,11 +584,17 @@ class KeychainBleManager private constructor(
     }
 
     private fun saveLastSeenOnDisconnect() {
-        val coords = PermissionHelper.getBestLastKnownLocation(appContext)
         scope.launch {
-            if (coords != null) {
-                settingsStore.saveLastSeenLocation(coords.first, coords.second)
-                appendLog(BleLogLevel.SYS, "Saved last-seen coordinates on disconnect")
+            val resolved = PermissionHelper.getAccurateLocation(appContext, timeoutMs = 5_000L)
+            if (resolved != null) {
+                settingsStore.saveLastSeenLocation(
+                    lat = resolved.lat,
+                    lon = resolved.lon,
+                    accuracyMeters = resolved.accuracyMeters,
+                    timestampMillis = System.currentTimeMillis()
+                )
+                val accLabel = resolved.accuracyMeters?.let { "±${it.toInt()}m" } ?: "unknown accuracy"
+                appendLog(BleLogLevel.SYS, "Saved last-seen pin on disconnect ($accLabel)")
             }
         }
     }
@@ -959,15 +965,14 @@ class KeychainBleManager private constructor(
             line == "EVT:MUSIC_NEXT" -> maybeDispatchMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
             line == "EVT:MUSIC_PREV" -> maybeDispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
             line.startsWith("BATT:") -> {
-                BleProtocol.parseBattery(line)?.let { pct ->
-                    _telemetry.update { it.copy(batteryPercent = pct) }
-                }
+                val parsedBattery = BleProtocol.parseBattery(line)
+                _telemetry.update { it.copy(batteryPercent = parsedBattery) }
             }
             line.startsWith("STAT:") -> {
                 BleProtocol.parseStat(line)?.let { parsed ->
                     _telemetry.update { cur ->
                         cur.copy(
-                            batteryPercent = parsed.battery ?: cur.batteryPercent,
+                            batteryPercent = if (parsed.batteryReported) parsed.battery else cur.batteryPercent,
                             chipTempC = parsed.tempC ?: cur.chipTempC,
                             focusSessions = parsed.sessions ?: cur.focusSessions,
                             timeSynced = parsed.timeSynced ?: cur.timeSynced,

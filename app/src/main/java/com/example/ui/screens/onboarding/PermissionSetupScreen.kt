@@ -108,7 +108,7 @@ fun PermissionSetupScreen(
     ) { onRefreshPermissions() }
 
     val locationLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
+        ActivityResultContracts.RequestMultiplePermissions()
     ) { onRefreshPermissions() }
 
     val ext = LocalKeychainColors.current
@@ -309,13 +309,28 @@ fun PermissionSetupScreen(
             item {
                 PermissionRowCard(
                     icon = Icons.Outlined.LocationOn,
-                    title = "Approximate Location",
-                    badgeText = if (permissions.locationGranted) "Granted" else "Optional",
-                    badgeColor = if (permissions.locationGranted) ext.connected else MaterialTheme.colorScheme.onSurfaceVariant,
-                    description = "Used only for optional GPS weather sync and saving your Last Seen disconnect pin.",
-                    granted = permissions.locationGranted,
-                    actionLabel = "Allow Location",
-                    onAction = { locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION) }
+                    title = "Precise Location",
+                    badgeText = when {
+                        permissions.preciseLocationGranted -> "Precise"
+                        permissions.locationGranted -> "Approximate"
+                        else -> "Optional"
+                    },
+                    badgeColor = when {
+                        permissions.preciseLocationGranted -> ext.connected
+                        permissions.locationGranted -> ext.warning
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    description = "Saves street-level Last Seen disconnect pins and optional GPS weather while in use. Background location is never requested.",
+                    granted = permissions.preciseLocationGranted,
+                    actionLabel = if (permissions.locationGranted) "Enable Precise" else "Allow Location",
+                    onAction = {
+                        locationLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    }
                 )
             }
 

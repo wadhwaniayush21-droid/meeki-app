@@ -166,6 +166,7 @@ data class KeychainSettings(
     val lastSeenLat: Double? = null,
     val lastSeenLon: Double? = null,
     val lastSeenMillis: Long = 0L,
+    val lastSeenAccuracyMeters: Float? = null,
     val reminders: List<ReminderItem> = emptyList(),
     val silentModeEnabled: Boolean = false,
     val silentUntilMillis: Long = 0L,
@@ -203,6 +204,7 @@ data class PermissionSnapshot(
     val callLogGranted: Boolean = false,
     val contactsGranted: Boolean = false,
     val locationGranted: Boolean = false,
+    val preciseLocationGranted: Boolean = false,
     val dndPolicyGranted: Boolean = false
 )
 

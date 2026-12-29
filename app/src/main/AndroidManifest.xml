@@ -13,9 +13,6 @@
     <uses-permission
         android:name="android.permission.BLUETOOTH_ADMIN"
         android:maxSdkVersion="30" />
-    <uses-permission
-        android:name="android.permission.ACCESS_FINE_LOCATION"
-        android:maxSdkVersion="30" />
 
     <!-- Modern Bluetooth (Android 12+) — neverForLocation prevents background location demand -->
     <uses-permission
@@ -24,8 +21,9 @@
         tools:targetApi="s" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
-    <!-- Approximate location for GPS weather sync & Last Seen disconnect coordinates -->
+    <!-- Foreground location (Precise optional, Approximate supported) for accurate Last-Seen disconnect pins & GPS weather. Never requests background location. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
     <!-- Background keep-alive & notifications -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

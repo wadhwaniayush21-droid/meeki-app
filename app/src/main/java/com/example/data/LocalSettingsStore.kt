@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -55,6 +56,7 @@ class LocalSettingsStore(private val context: Context) {
         val LAST_SEEN_LAT = doublePreferencesKey("last_seen_lat")
         val LAST_SEEN_LON = doublePreferencesKey("last_seen_lon")
         val LAST_SEEN_MILLIS = longPreferencesKey("last_seen_millis")
+        val LAST_SEEN_ACCURACY = floatPreferencesKey("last_seen_accuracy")
         val REMINDERS_JSON = stringPreferencesKey("reminders_json")
         val SILENT_MODE_ENABLED = booleanPreferencesKey("silent_mode_enabled")
         val SILENT_UNTIL_MILLIS = longPreferencesKey("silent_until_millis")
@@ -98,6 +100,7 @@ class LocalSettingsStore(private val context: Context) {
                 lastSeenLat = prefs[Keys.LAST_SEEN_LAT],
                 lastSeenLon = prefs[Keys.LAST_SEEN_LON],
                 lastSeenMillis = prefs[Keys.LAST_SEEN_MILLIS] ?: 0L,
+                lastSeenAccuracyMeters = prefs[Keys.LAST_SEEN_ACCURACY],
                 reminders = decodeReminders(prefs[Keys.REMINDERS_JSON]),
                 silentModeEnabled = prefs[Keys.SILENT_MODE_ENABLED] ?: false,
                 silentUntilMillis = prefs[Keys.SILENT_UNTIL_MILLIS] ?: 0L,
@@ -198,11 +201,21 @@ class LocalSettingsStore(private val context: Context) {
         context.keychainDataStore.edit { it[Keys.FOCUS_SESSIONS] = sessions.coerceIn(0, 100000) }
     }
 
-    suspend fun saveLastSeenLocation(lat: Double, lon: Double, timestampMillis: Long = System.currentTimeMillis()) {
+    suspend fun saveLastSeenLocation(
+        lat: Double,
+        lon: Double,
+        accuracyMeters: Float? = null,
+        timestampMillis: Long = System.currentTimeMillis()
+    ) {
         context.keychainDataStore.edit {
             it[Keys.LAST_SEEN_LAT] = lat
             it[Keys.LAST_SEEN_LON] = lon
             it[Keys.LAST_SEEN_MILLIS] = timestampMillis
+            if (accuracyMeters != null && accuracyMeters.isFinite() && accuracyMeters >= 0f) {
+                it[Keys.LAST_SEEN_ACCURACY] = accuracyMeters
+            } else {
+                it.remove(Keys.LAST_SEEN_ACCURACY)
+            }
         }
     }
 

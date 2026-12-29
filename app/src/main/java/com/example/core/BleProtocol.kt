@@ -94,6 +94,7 @@ object BleProtocol {
 
     data class ParsedStat(
         val battery: Int? = null,
+        val batteryReported: Boolean = false,
         val tempC: Int? = null,
         val sessions: Int? = null,
         val timeSynced: Boolean? = null,
@@ -102,6 +103,21 @@ object BleProtocol {
         val hidConnected: Boolean? = null,
         val demoAwake: Boolean? = null
     )
+
+    private val batteryRegex = Regex("^(-?\\d+(?:\\.\\d+)?)%?$")
+
+    /**
+     * Strictly parse battery strings like "84", "85.6", "85.6%", "-1", or "N/A".
+     * Returns null for negative sentinels, non-numeric tokens, or out-of-range values (> 100).
+     */
+    fun parseBatteryValue(raw: String?): Int? {
+        val cleaned = raw?.trim().orEmpty()
+        if (cleaned.isEmpty()) return null
+        val match = batteryRegex.matchEntire(cleaned) ?: return null
+        val value = match.groupValues[1].toDoubleOrNull() ?: return null
+        if (value < 0.0 || value > 100.0) return null
+        return kotlin.math.round(value).toInt().coerceIn(0, 100)
+    }
 
     /** Parse `STAT:BAT=84,TMP=37C,SESS=2,TIME=1,WX=1,MUS=0,HID=1,DEMO=0` */
     fun parseStat(payload: String): ParsedStat? {
@@ -116,8 +132,10 @@ object BleProtocol {
                 map[k] = v
             }
         }
+        val hasBatKey = map.containsKey("BAT")
         return ParsedStat(
-            battery = map["BAT"]?.filter { it.isDigit() }?.toIntOrNull()?.coerceIn(0, 100),
+            battery = if (hasBatKey) parseBatteryValue(map["BAT"]) else null,
+            batteryReported = hasBatKey,
             tempC = map["TMP"]?.replace("C", "", ignoreCase = true)?.trim()?.toIntOrNull(),
             sessions = map["SESS"]?.toIntOrNull()?.coerceAtLeast(0),
             timeSynced = map["TIME"]?.let { it == "1" },
@@ -128,10 +146,10 @@ object BleProtocol {
         )
     }
 
-    /** Parse `BATT:<0-100>` */
+    /** Parse `BATT:<0-100>` (returns null for `-1`, `N/A`, blank, or out-of-range values). */
     fun parseBattery(payload: String): Int? {
         if (!payload.startsWith("BATT:")) return null
-        return payload.removePrefix("BATT:").trim().filter { it.isDigit() }.toIntOrNull()?.coerceIn(0, 100)
+        return parseBatteryValue(payload.removePrefix("BATT:"))
     }
 
     fun wmoCodeToCondition(code: Int): String = when (code) {

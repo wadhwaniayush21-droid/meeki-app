@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -315,6 +316,19 @@ fun PermissionSetupScreen(
                     granted = permissions.locationGranted,
                     actionLabel = "Allow Location",
                     onAction = { locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION) }
+                )
+            }
+
+            item {
+                PermissionRowCard(
+                    icon = Icons.Outlined.NotificationsOff,
+                    title = "Do Not Disturb Access",
+                    badgeText = if (permissions.dndPolicyGranted) "Granted" else "Optional",
+                    badgeColor = if (permissions.dndPolicyGranted) ext.connected else MaterialTheme.colorScheme.onSurfaceVariant,
+                    description = "Lets the Home Silent Mode button mute your phone ringer along with ${AppConstants.APP_NAME} alerts. Find Me always rings.",
+                    granted = permissions.dndPolicyGranted,
+                    actionLabel = "Allow DND Access",
+                    onAction = { PermissionHelper.openDndPolicySettings(context) }
                 )
             }
 

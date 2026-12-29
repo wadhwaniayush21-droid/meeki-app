@@ -65,11 +65,27 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.text.style.TextOverflow
 import com.example.core.AppConstants
 import com.example.core.ConnectionStatus
 import com.example.core.KeychainMode
 import com.example.core.KeychainSettings
+import com.example.core.NowPlayingState
 import com.example.core.TelemetryState
+import com.example.core.WeatherState
 import com.example.ui.components.ConnectionPill
 import com.example.ui.components.HardwareCard
 import com.example.ui.components.SectionHeader
@@ -81,11 +97,13 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     telemetry: TelemetryState,
     settings: KeychainSettings,
+    weather: WeatherState,
+    nowPlaying: NowPlayingState,
     onOpenDevicePicker: () -> Unit,
     onFindKeys: () -> Unit,
     onSyncNow: () -> Unit,
@@ -93,11 +111,19 @@ fun HomeScreen(
     onSleepDevice: () -> Unit,
     onSelectMode: (KeychainMode) -> Unit,
     onSimulatePet: () -> Unit,
-    onOpenMaps: () -> Unit
+    onOpenMaps: () -> Unit,
+    onToggleSilentMode: () -> Unit,
+    onEnableSilentFor: (Long, String) -> Unit,
+    onRefreshWeather: () -> Unit,
+    onMusicToggle: () -> Unit,
+    onMusicNext: () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
     val ext = LocalKeychainColors.current
     var showSleepDialog by remember { mutableStateOf(false) }
+    var showSilentTimerSheet by remember { mutableStateOf(false) }
+    val silentActive = settings.silentModeEnabled &&
+        (settings.silentUntilMillis == 0L || System.currentTimeMillis() < settings.silentUntilMillis)
 
     val pulseAlpha by rememberInfiniteTransition(label = "find_banner").animateFloat(
         initialValue = 0.55f,
@@ -293,9 +319,139 @@ fun HomeScreen(
             }
         }
 
-        // Quick Action Row
+        // Live Weather & Music Status Strip
         item {
-            SectionHeader(title = "Quick Actions")
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val sideBySide = maxWidth >= 330.dp
+                if (sideBySide) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        WeatherStripCard(
+                            weather = weather,
+                            onRefresh = {
+                                tick()
+                                onRefreshWeather()
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        MusicStripCard(
+                            nowPlaying = nowPlaying,
+                            onToggle = {
+                                tick()
+                                onMusicToggle()
+                            },
+                            onNext = {
+                                tick()
+                                onMusicNext()
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        WeatherStripCard(
+                            weather = weather,
+                            onRefresh = {
+                                tick()
+                                onRefreshWeather()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        MusicStripCard(
+                            nowPlaying = nowPlaying,
+                            onToggle = {
+                                tick()
+                                onMusicToggle()
+                            },
+                            onNext = {
+                                tick()
+                                onMusicNext()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        }
+
+        // Quick Controls: Prominent Silent/Normal Mode pill + 4 quick pills
+        item {
+            SectionHeader(title = "Quick Controls")
+            Spacer(Modifier.height(10.dp))
+            val silentBorder by animateColorAsState(
+                if (silentActive) ext.alert.copy(alpha = 0.72f) else ext.border,
+                label = "silent_border"
+            )
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = if (silentActive) ext.alert.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, silentBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 60.dp)
+                    .combinedClickable(
+                        onClick = {
+                            tick()
+                            onToggleSilentMode()
+                        },
+                        onLongClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            showSilentTimerSheet = true
+                        }
+                    )
+                    .testTag("home_silent_toggle")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (silentActive) ext.alert.copy(alpha = 0.2f)
+                        else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (silentActive) Icons.Outlined.NotificationsOff
+                                else Icons.Outlined.NotificationsActive,
+                                contentDescription = if (silentActive) "Silent Mode active" else "Normal Mode active",
+                                tint = if (silentActive) ext.alert else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (silentActive) "Silent Mode" else "Normal Mode",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (silentActive) ext.alert else MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (silentActive) {
+                                if (settings.silentUntilMillis > 0L) {
+                                    "Until ${formatClock(settings.silentUntilMillis)} · Find Me still rings"
+                                } else {
+                                    "Phone & ${AppConstants.APP_NAME} muted · Find Me still rings"
+                                }
+                            } else {
+                                "Tap to mute phone & ${AppConstants.APP_NAME} · Hold for timer"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    StatusBadge(
+                        text = if (silentActive) "SILENT" else "TIMER",
+                        color = if (silentActive) ext.alert else MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
             Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -523,6 +679,189 @@ fun HomeScreen(
             }
         )
     }
+
+    if (showSilentTimerSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val presets = listOf(
+            30L * 60_000L to "30 min",
+            60L * 60_000L to "1 hour",
+            2L * 60L * 60_000L to "2 hours",
+            4L * 60L * 60_000L to "4 hours",
+            0L to "Until I turn off"
+        )
+        ModalBottomSheet(
+            onDismissRequest = { showSilentTimerSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Silent Mode Timer",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Mutes both phone ringer and ${AppConstants.APP_NAME} alerts. Find Me / Find Keys always rings, even in Silent Mode.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                presets.forEach { (durationMs, label) ->
+                    OutlinedButton(
+                        onClick = {
+                            showSilentTimerSheet = false
+                            tick()
+                            onEnableSilentFor(durationMs, label)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text(label, style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+                if (silentActive) {
+                    TextButton(
+                        onClick = {
+                            showSilentTimerSheet = false
+                            tick()
+                            onToggleSilentMode()
+                        },
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                    ) {
+                        Text("Turn off Silent Mode now", color = ext.connected)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun WeatherStripCard(
+    weather: WeatherState,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = LocalKeychainColors.current
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, ext.border),
+        modifier = modifier.heightIn(min = 76.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.WbSunny,
+                contentDescription = "Weather",
+                tint = ext.warning,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (weather.lastUpdatedMillis > 0L) "${weather.tempC}C · ${weather.city}" else "${weather.city}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (weather.isLoading) "Updating..." else if (weather.lastUpdatedMillis > 0L) weather.condition else "Tap refresh to sync",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(
+                onClick = onRefresh,
+                enabled = !weather.isLoading,
+                modifier = Modifier.testTag("home_weather_refresh_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Refresh,
+                    contentDescription = "Refresh weather",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MusicStripCard(
+    nowPlaying: NowPlayingState,
+    onToggle: () -> Unit,
+    onNext: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = LocalKeychainColors.current
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, ext.border),
+        modifier = modifier.heightIn(min = 76.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = nowPlaying.title.ifBlank { "Nothing playing" },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = nowPlaying.artist.ifBlank { "Media ready" },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(
+                onClick = onToggle,
+                modifier = Modifier.testTag("home_music_toggle_button")
+            ) {
+                Icon(
+                    imageVector = if (nowPlaying.playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                    contentDescription = if (nowPlaying.playing) "Pause" else "Play",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            IconButton(
+                onClick = onNext,
+                modifier = Modifier.testTag("home_music_next_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.SkipNext,
+                    contentDescription = "Next track",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+private fun formatClock(millis: Long): String {
+    return SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(millis))
 }
 
 @Composable

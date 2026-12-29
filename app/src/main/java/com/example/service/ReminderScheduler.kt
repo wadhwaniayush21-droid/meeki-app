@@ -62,27 +62,32 @@ class ReminderReceiver : BroadcastReceiver() {
         val text = intent?.getStringExtra(ReminderScheduler.EXTRA_REMINDER_TEXT).orEmpty()
         if (text.isBlank()) return
 
-        val bleManager = KeychainBleManager.getInstance(context)
-        bleManager.sendCommand(BleProtocol.remindCommand(text))
-
-        if (PermissionHelper.hasNotificationPermission(context)) {
-            val notification = NotificationCompat.Builder(context, AppConstants.NOTIFICATION_CHANNEL_REMINDERS)
-                .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("${AppConstants.APP_NAME} Reminder")
-                .setContentText(text)
-                .setAutoCancel(true)
-                .build()
-            try {
-                NotificationManagerCompat.from(context).notify(id.hashCode(), notification)
-            } catch (_: SecurityException) {
-            }
-        }
-
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val store = LocalSettingsStore(context)
-                val updated = store.current().reminders.map {
+                val settings = store.current()
+                val silent = store.isSilentActive(settings)
+                if (!silent) {
+                    val bleManager = KeychainBleManager.getInstance(context)
+                    bleManager.sendCommand(BleProtocol.remindCommand(text))
+                }
+
+                if (PermissionHelper.hasNotificationPermission(context)) {
+                    val notification = NotificationCompat.Builder(context, AppConstants.NOTIFICATION_CHANNEL_REMINDERS)
+                        .setSmallIcon(R.mipmap.ic_launcher)
+                        .setContentTitle("${AppConstants.APP_NAME} Reminder")
+                        .setContentText(text)
+                        .setSilent(silent)
+                        .setAutoCancel(true)
+                        .build()
+                    try {
+                        NotificationManagerCompat.from(context).notify(id.hashCode(), notification)
+                    } catch (_: SecurityException) {
+                    }
+                }
+
+                val updated = settings.reminders.map {
                     if (it.id == id) it.copy(fired = true) else it
                 }
                 store.saveReminders(updated)

@@ -2,12 +2,14 @@ package com.example.util
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.NotificationManager
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.net.Uri
+import android.nfc.NfcAdapter
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
@@ -122,6 +124,27 @@ object PermissionHelper {
         return manager?.adapter?.isEnabled == true
     }
 
+    fun hasDndPolicyAccess(context: Context): Boolean {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+        return nm.isNotificationPolicyAccessGranted
+    }
+
+    fun isNfcSupported(context: Context): Boolean {
+        return try {
+            NfcAdapter.getDefaultAdapter(context) != null
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun isNfcEnabled(context: Context): Boolean {
+        return try {
+            NfcAdapter.getDefaultAdapter(context)?.isEnabled == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun snapshot(context: Context): PermissionSnapshot = PermissionSnapshot(
         bluetoothGranted = hasBluetoothPermissions(context),
         notificationsGranted = hasNotificationPermission(context),
@@ -130,7 +153,8 @@ object PermissionHelper {
         phoneStateGranted = hasPhoneStatePermission(context),
         callLogGranted = hasCallLogPermission(context),
         contactsGranted = hasContactsPermission(context),
-        locationGranted = hasLocationPermission(context)
+        locationGranted = hasLocationPermission(context),
+        dndPolicyGranted = hasDndPolicyAccess(context)
     )
 
     fun openBatteryOptimizationSettings(context: Context) {
@@ -165,6 +189,28 @@ object PermissionHelper {
 
     fun openBluetoothSettings(context: Context) {
         val intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            openAppSettings(context)
+        }
+    }
+
+    fun openDndPolicySettings(context: Context) {
+        val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            openAppSettings(context)
+        }
+    }
+
+    fun openNfcSettings(context: Context) {
+        val intent = Intent(Settings.ACTION_NFC_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         try {

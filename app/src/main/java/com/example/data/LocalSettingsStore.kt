@@ -14,6 +14,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.AppConstants
 import com.example.core.BleProtocol
 import com.example.core.KeychainSettings
+import com.example.core.NfcTagDraft
+import com.example.core.NfcTagType
 import com.example.core.ReminderItem
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -54,6 +56,12 @@ class LocalSettingsStore(private val context: Context) {
         val LAST_SEEN_LON = doublePreferencesKey("last_seen_lon")
         val LAST_SEEN_MILLIS = longPreferencesKey("last_seen_millis")
         val REMINDERS_JSON = stringPreferencesKey("reminders_json")
+        val SILENT_MODE_ENABLED = booleanPreferencesKey("silent_mode_enabled")
+        val SILENT_UNTIL_MILLIS = longPreferencesKey("silent_until_millis")
+        val PREVIOUS_RINGER_MODE = intPreferencesKey("previous_ringer_mode")
+        val LOW_BATTERY_ALERT_ENABLED = booleanPreferencesKey("low_battery_alert_enabled")
+        val DISCONNECT_ALERT_ENABLED = booleanPreferencesKey("disconnect_alert_enabled")
+        val LAST_NFC_DRAFT_JSON = stringPreferencesKey("last_nfc_draft_json")
     }
 
     val settingsFlow: Flow<KeychainSettings> = context.keychainDataStore.data
@@ -90,7 +98,13 @@ class LocalSettingsStore(private val context: Context) {
                 lastSeenLat = prefs[Keys.LAST_SEEN_LAT],
                 lastSeenLon = prefs[Keys.LAST_SEEN_LON],
                 lastSeenMillis = prefs[Keys.LAST_SEEN_MILLIS] ?: 0L,
-                reminders = decodeReminders(prefs[Keys.REMINDERS_JSON])
+                reminders = decodeReminders(prefs[Keys.REMINDERS_JSON]),
+                silentModeEnabled = prefs[Keys.SILENT_MODE_ENABLED] ?: false,
+                silentUntilMillis = prefs[Keys.SILENT_UNTIL_MILLIS] ?: 0L,
+                previousRingerMode = prefs[Keys.PREVIOUS_RINGER_MODE] ?: 2,
+                lowBatteryAlertEnabled = prefs[Keys.LOW_BATTERY_ALERT_ENABLED] ?: true,
+                disconnectAlertEnabled = prefs[Keys.DISCONNECT_ALERT_ENABLED] ?: true,
+                lastNfcDraft = decodeNfcDraft(prefs[Keys.LAST_NFC_DRAFT_JSON])
             )
         }
 
@@ -200,6 +214,32 @@ class LocalSettingsStore(private val context: Context) {
         context.keychainDataStore.edit { it[Keys.REMINDERS_JSON] = encodeReminders(reminders) }
     }
 
+    suspend fun setSilentModeState(
+        enabled: Boolean,
+        untilMillis: Long,
+        previousRingerMode: Int? = null
+    ) {
+        context.keychainDataStore.edit { prefs ->
+            prefs[Keys.SILENT_MODE_ENABLED] = enabled
+            prefs[Keys.SILENT_UNTIL_MILLIS] = if (enabled) untilMillis.coerceAtLeast(0L) else 0L
+            if (previousRingerMode != null) {
+                prefs[Keys.PREVIOUS_RINGER_MODE] = previousRingerMode
+            }
+        }
+    }
+
+    suspend fun setLowBatteryAlertEnabled(enabled: Boolean) {
+        context.keychainDataStore.edit { it[Keys.LOW_BATTERY_ALERT_ENABLED] = enabled }
+    }
+
+    suspend fun setDisconnectAlertEnabled(enabled: Boolean) {
+        context.keychainDataStore.edit { it[Keys.DISCONNECT_ALERT_ENABLED] = enabled }
+    }
+
+    suspend fun saveNfcDraft(draft: NfcTagDraft) {
+        context.keychainDataStore.edit { it[Keys.LAST_NFC_DRAFT_JSON] = encodeNfcDraft(draft) }
+    }
+
     suspend fun mergeFromCloud(
         emergencyPhone: String,
         weatherCity: String,
@@ -238,6 +278,44 @@ class LocalSettingsStore(private val context: Context) {
             nowMin in start until end
         } else {
             nowMin >= start || nowMin < end
+        }
+    }
+
+    fun isSilentActive(settings: KeychainSettings, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (!settings.silentModeEnabled) return false
+        if (settings.silentUntilMillis > 0L && nowMillis >= settings.silentUntilMillis) return false
+        return true
+    }
+
+    fun isKeychainMuted(settings: KeychainSettings): Boolean {
+        return isSilentActive(settings) || isInQuietHours(settings)
+    }
+
+    private fun encodeNfcDraft(draft: NfcTagDraft): String {
+        return JSONObject().apply {
+            put("type", draft.type.name)
+            put("primary", draft.primaryValue)
+            put("secondary", draft.secondaryValue)
+            put("tertiary", draft.tertiaryValue)
+            put("lastWrittenMillis", draft.lastWrittenMillis)
+        }.toString()
+    }
+
+    private fun decodeNfcDraft(raw: String?): NfcTagDraft {
+        if (raw.isNullOrBlank()) return NfcTagDraft()
+        return try {
+            val obj = JSONObject(raw)
+            val typeName = obj.optString("type", NfcTagType.LINK.name)
+            val type = NfcTagType.entries.firstOrNull { it.name == typeName } ?: NfcTagType.LINK
+            NfcTagDraft(
+                type = type,
+                primaryValue = obj.optString("primary", ""),
+                secondaryValue = obj.optString("secondary", ""),
+                tertiaryValue = obj.optString("tertiary", ""),
+                lastWrittenMillis = obj.optLong("lastWrittenMillis", 0L)
+            )
+        } catch (_: Exception) {
+            NfcTagDraft()
         }
     }
 

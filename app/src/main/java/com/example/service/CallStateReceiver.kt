@@ -10,6 +10,9 @@ import android.telephony.TelephonyManager
 import com.example.ble.KeychainBleManager
 import com.example.core.BleProtocol
 import com.example.util.PermissionHelper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * Sends `CALL:Name|Number` on incoming ringing calls and `CALL_END` when answered/ended.
@@ -27,18 +30,27 @@ class CallStateReceiver : BroadcastReceiver() {
         val state = intent.getStringExtra(TelephonyManager.EXTRA_STATE) ?: return
         when (state) {
             TelephonyManager.EXTRA_STATE_RINGING -> {
-                @Suppress("DEPRECATION")
-                val number = if (PermissionHelper.hasCallLogPermission(context)) {
-                    intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER).orEmpty()
-                } else {
-                    ""
+                val pending = goAsync()
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    try {
+                        val store = com.example.data.LocalSettingsStore(context)
+                        if (store.isKeychainMuted(store.current())) return@launch
+                        @Suppress("DEPRECATION")
+                        val number = if (PermissionHelper.hasCallLogPermission(context)) {
+                            intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER).orEmpty()
+                        } else {
+                            ""
+                        }
+                        val name = if (number.isNotBlank() && PermissionHelper.hasContactsPermission(context)) {
+                            lookupContactName(context, number)
+                        } else {
+                            "Incoming Call"
+                        }
+                        bleManager.sendCommand(BleProtocol.callCommand(name, number))
+                    } finally {
+                        pending.finish()
+                    }
                 }
-                val name = if (number.isNotBlank() && PermissionHelper.hasContactsPermission(context)) {
-                    lookupContactName(context, number)
-                } else {
-                    "Incoming Call"
-                }
-                bleManager.sendCommand(BleProtocol.callCommand(name, number))
             }
             TelephonyManager.EXTRA_STATE_OFFHOOK,
             TelephonyManager.EXTRA_STATE_IDLE -> {

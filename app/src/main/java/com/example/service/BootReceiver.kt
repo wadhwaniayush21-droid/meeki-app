@@ -19,6 +19,7 @@ class BootReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                SilentModeController.rescheduleIfActive(context)
                 val settings = LocalSettingsStore(context).current()
                 if (settings.autoReconnect &&
                     settings.savedDeviceAddress.isNotBlank() &&

@@ -21,6 +21,16 @@ object AppConstants {
     const val NOTIFICATION_CHANNEL_ID = "keychain_connection_channel"
     const val NOTIFICATION_ID_FOREGROUND = 1001
     const val NOTIFICATION_CHANNEL_REMINDERS = "keychain_reminders_channel"
+    const val NOTIFICATION_CHANNEL_ALERTS = "meeki_alerts_channel"
+    const val NOTIFICATION_CHANNEL_FIND_PHONE = "meeki_find_phone_channel"
+    const val NOTIFICATION_ID_LOW_BATTERY = 1002
+    const val NOTIFICATION_ID_DISCONNECT = 1003
+    const val NOTIFICATION_ID_FIND_PHONE = 1004
+    const val NOTIFICATION_ID_SILENT_STATUS = 1005
+    const val LOW_BATTERY_THRESHOLD_PCT = 20
+    const val LOW_BATTERY_RESET_PCT = 30
+    const val DISCONNECT_ALERT_GRACE_MS = 10_000L
+    const val NTAG213_USABLE_BYTES = 137
 
     const val WEATHER_SYNC_INTERVAL_MS = 30L * 60L * 1000L
 

@@ -13,6 +13,7 @@ import com.example.core.BleProtocol
 import com.example.core.ConnectionStatus
 import com.example.core.KeychainMode
 import com.example.core.KeychainSettings
+import com.example.core.NfcTagDraft
 import com.example.core.NowPlayingState
 import com.example.core.OledExpression
 import com.example.core.PermissionSnapshot
@@ -25,7 +26,9 @@ import com.example.data.LocalSettingsStore
 import com.example.service.KeychainForegroundService
 import com.example.core.SafeFirebase
 import com.example.service.ReminderScheduler
+import com.example.service.SilentModeController
 import com.example.util.PermissionHelper
+import com.example.widget.MeekiWidgetProvider
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -67,6 +70,9 @@ class KeychainViewModel(application: Application) : AndroidViewModel(application
     private val _snackbar = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbar: SharedFlow<String> = _snackbar.asSharedFlow()
 
+    private val _dndPromptEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val dndPromptEvents: SharedFlow<String> = _dndPromptEvents.asSharedFlow()
+
     private val _isBluetoothHardwareAvailable = MutableStateFlow(PermissionHelper.isBluetoothHardwareAvailable(appContext))
     val isBluetoothHardwareAvailable: StateFlow<Boolean> = _isBluetoothHardwareAvailable.asStateFlow()
 
@@ -97,6 +103,7 @@ class KeychainViewModel(application: Application) : AndroidViewModel(application
                 if (state.connectionStatus == ConnectionStatus.CONNECTED) {
                     KeychainForegroundService.startIfPermitted(appContext)
                 }
+                MeekiWidgetProvider.refreshAll(appContext)
             }
         }
     }
@@ -104,6 +111,9 @@ class KeychainViewModel(application: Application) : AndroidViewModel(application
     fun refreshPermissions() {
         _permissions.value = PermissionHelper.snapshot(appContext)
         refreshBluetoothState()
+        viewModelScope.launch {
+            SilentModeController.ensureExpirySynced(appContext)
+        }
     }
 
     fun refreshBluetoothState() {
@@ -211,7 +221,39 @@ class KeychainViewModel(application: Application) : AndroidViewModel(application
             emitMessage("Find alert stopped")
         } else {
             bleManager.sendCommand(BleProtocol.findCommand())
-            emitMessage("Buzzing ${AppConstants.APP_NAME}...")
+            emitMessage("Buzzing ${AppConstants.APP_NAME}... (always rings)")
+        }
+        MeekiWidgetProvider.refreshAll(appContext)
+    }
+
+    fun toggleSilentMode() {
+        viewModelScope.launch {
+            val res = SilentModeController.toggle(appContext)
+            if (res.silentNow) {
+                if (res.dndAccessMissing) {
+                    _dndPromptEvents.tryEmit("${AppConstants.APP_NAME} muted. Allow DND Access to mute phone ringer too.")
+                } else {
+                    emitMessage("Silent Mode on — phone & ${AppConstants.APP_NAME} muted (Find Me still rings)")
+                }
+            } else {
+                emitMessage("Normal Mode restored")
+            }
+        }
+    }
+
+    fun enableSilentFor(durationMs: Long, label: String) {
+        viewModelScope.launch {
+            val res = SilentModeController.enableFor(appContext, durationMs)
+            if (res.dndAccessMissing) {
+                _dndPromptEvents.tryEmit("${AppConstants.APP_NAME} muted ($label). Allow DND Access for phone ringer.")
+            } else {
+                val msg = if (durationMs > 0L) {
+                    "Silent Mode for $label — Find Me still rings"
+                } else {
+                    "Silent Mode on until turned off — Find Me still rings"
+                }
+                emitMessage(msg)
+            }
         }
     }
 
@@ -371,6 +413,18 @@ class KeychainViewModel(application: Application) : AndroidViewModel(application
 
     fun setHapticsEnabled(enabled: Boolean) {
         viewModelScope.launch { settingsStore.setHapticsEnabled(enabled) }
+    }
+
+    fun setLowBatteryAlertEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.setLowBatteryAlertEnabled(enabled) }
+    }
+
+    fun setDisconnectAlertEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.setDisconnectAlertEnabled(enabled) }
+    }
+
+    fun saveNfcDraft(draft: NfcTagDraft) {
+        viewModelScope.launch { settingsStore.saveNfcDraft(draft) }
     }
 
     fun openLastSeenInMaps() {

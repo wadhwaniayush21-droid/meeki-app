@@ -37,8 +37,26 @@ class KeychainApplication : Application() {
             ).apply {
                 description = "Scheduled reminders pushed to your ${AppConstants.APP_NAME} OLED."
             }
+            val alertsChannel = NotificationChannel(
+                AppConstants.NOTIFICATION_CHANNEL_ALERTS,
+                "${AppConstants.APP_NAME} Alerts",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Low-battery, disconnect, and Silent Mode timer alerts."
+            }
+            val findPhoneChannel = NotificationChannel(
+                AppConstants.NOTIFICATION_CHANNEL_FIND_PHONE,
+                "${AppConstants.APP_NAME} Find Phone",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "High-priority Find Phone alerts that bypass Silent Mode."
+                enableVibration(true)
+                setBypassDnd(true)
+            }
             manager.createNotificationChannel(connectionChannel)
             manager.createNotificationChannel(reminderChannel)
+            manager.createNotificationChannel(alertsChannel)
+            manager.createNotificationChannel(findPhoneChannel)
         }
     }
 }

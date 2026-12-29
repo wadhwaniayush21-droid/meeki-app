@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.GpsFixed
 import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Nfc
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PhoneInTalk
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -100,7 +101,8 @@ fun FeaturesScreen(
     onDeleteReminder: (ReminderItem) -> Unit,
     onOpenFocusMode: () -> Unit,
     onSaveOwnerPhone: (String) -> Unit,
-    onFindKeychain: () -> Unit
+    onFindKeychain: () -> Unit,
+    onOpenTapTag: () -> Unit
 ) {
     val ext = LocalKeychainColors.current
 
@@ -140,6 +142,35 @@ fun FeaturesScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        // 0. Back-of-meeki NFC Tap Tag Studio
+        item {
+            HardwareCard(borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) {
+                SectionHeader(
+                    title = "Tap Tag Studio (NFC)",
+                    subtitle = "Customize the NFC sticker on the back of ${AppConstants.APP_NAME}",
+                    trailing = {
+                        StatusBadge("NFC", MaterialTheme.colorScheme.primary)
+                    }
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Write a Web Link, UPI ID, Phone Call, Quick Note, or Contact Card — no app needed for whoever taps it.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = onOpenTapTag,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("open_tap_tag_button")
+                ) {
+                    Icon(Icons.Outlined.Nfc, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Open Tap Tag Studio")
+                }
             }
         }
 

@@ -18,6 +18,7 @@ import com.example.core.BleProtocol
 import com.example.core.ConnectionStatus
 import com.example.data.LocalSettingsStore
 import com.example.util.PermissionHelper
+import com.example.widget.MeekiWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -26,6 +27,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Android 14/15/16 compliant foreground service (`connectedDevice`) holding the live BLE link,
@@ -37,6 +41,9 @@ class KeychainForegroundService : Service() {
     private lateinit var bleManager: KeychainBleManager
     private lateinit var settingsStore: LocalSettingsStore
     private var periodicSyncJob: Job? = null
+    private var disconnectAlertJob: Job? = null
+    private var lastStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED
+    private var lowBatteryAlertSent: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -46,19 +53,27 @@ class KeychainForegroundService : Service() {
 
         serviceScope.launch {
             bleManager.telemetry.collectLatest { state ->
+                val settings = settingsStore.current()
+                val silent = settingsStore.isSilentActive(settings)
+                val silentSuffix = if (silent) " · Silent" else ""
                 val text = when (state.connectionStatus) {
                     ConnectionStatus.CONNECTED -> {
                         val bat = state.batteryPercent?.let { " · $it%" } ?: ""
-                        "Connected to ${state.connectedDeviceName.ifBlank { AppConstants.APP_NAME }}$bat"
+                        "Connected to ${state.connectedDeviceName.ifBlank { AppConstants.APP_NAME }}$bat$silentSuffix"
                     }
-                    ConnectionStatus.DEMO -> "Demo mode active · ${state.batteryPercent ?: 87}%"
-                    ConnectionStatus.RECONNECTING -> "Reconnecting to ${AppConstants.APP_NAME}..."
-                    ConnectionStatus.CONNECTING -> "Connecting to ${AppConstants.APP_NAME}..."
-                    ConnectionStatus.SCANNING -> "Scanning for ${AppConstants.APP_NAME}..."
-                    ConnectionStatus.DISCONNECTED -> "Disconnected · Waiting for ${AppConstants.APP_NAME}"
+                    ConnectionStatus.DEMO -> "Demo mode active · ${state.batteryPercent ?: 87}%$silentSuffix"
+                    ConnectionStatus.RECONNECTING -> "Reconnecting to ${AppConstants.APP_NAME}...$silentSuffix"
+                    ConnectionStatus.CONNECTING -> "Connecting to ${AppConstants.APP_NAME}...$silentSuffix"
+                    ConnectionStatus.SCANNING -> "Scanning for ${AppConstants.APP_NAME}...$silentSuffix"
+                    ConnectionStatus.DISCONNECTED -> "Disconnected · Waiting for ${AppConstants.APP_NAME}$silentSuffix"
                 }
                 val manager = getSystemService(android.app.NotificationManager::class.java)
                 manager?.notify(AppConstants.NOTIFICATION_ID_FOREGROUND, buildStatusNotification(text))
+
+                evaluateBatteryAlert(state.batteryPercent, settings.lowBatteryAlertEnabled, silent)
+                evaluateDisconnectAlert(state.connectionStatus, settings.disconnectAlertEnabled, silent)
+                lastStatus = state.connectionStatus
+                MeekiWidgetProvider.refreshAll(this@KeychainForegroundService)
             }
         }
 
@@ -142,7 +157,107 @@ class KeychainForegroundService : Service() {
             .build()
     }
 
+    private fun evaluateBatteryAlert(batteryPercent: Int?, enabled: Boolean, silent: Boolean) {
+        if (batteryPercent == null) return
+        if (batteryPercent > AppConstants.LOW_BATTERY_RESET_PCT) {
+            lowBatteryAlertSent = false
+            return
+        }
+        if (!enabled || lowBatteryAlertSent) return
+        if (batteryPercent <= AppConstants.LOW_BATTERY_THRESHOLD_PCT) {
+            lowBatteryAlertSent = true
+            postAlertNotification(
+                notificationId = AppConstants.NOTIFICATION_ID_LOW_BATTERY,
+                title = "${AppConstants.APP_NAME} battery low ($batteryPercent%)",
+                text = "Charge your keychain soon to keep alerts and Find Keys ready.",
+                silent = silent
+            )
+        }
+    }
+
+    private fun evaluateDisconnectAlert(
+        newStatus: ConnectionStatus,
+        enabled: Boolean,
+        silent: Boolean
+    ) {
+        if (newStatus == ConnectionStatus.CONNECTED || newStatus == ConnectionStatus.DEMO) {
+            disconnectAlertJob?.cancel()
+            disconnectAlertJob = null
+            if (lastStatus != ConnectionStatus.CONNECTED && lastStatus != ConnectionStatus.DEMO) {
+                try {
+                    getSystemService(android.app.NotificationManager::class.java)
+                        ?.cancel(AppConstants.NOTIFICATION_ID_DISCONNECT)
+                } catch (_: Exception) {
+                }
+            }
+            return
+        }
+
+        val droppedUnexpectedly = lastStatus == ConnectionStatus.CONNECTED &&
+            (newStatus == ConnectionStatus.RECONNECTING || newStatus == ConnectionStatus.DISCONNECTED) &&
+            !bleManager.isUserInitiatedDisconnect()
+
+        if (droppedUnexpectedly && enabled && disconnectAlertJob == null) {
+            disconnectAlertJob = serviceScope.launch {
+                delay(AppConstants.DISCONNECT_ALERT_GRACE_MS)
+                val current = bleManager.telemetry.value.connectionStatus
+                if (current != ConnectionStatus.CONNECTED && current != ConnectionStatus.DEMO &&
+                    !bleManager.isUserInitiatedDisconnect()
+                ) {
+                    val saved = settingsStore.current()
+                    val isSilentNow = settingsStore.isSilentActive(saved)
+                    val lastSeenText = if (saved.lastSeenLat != null && saved.lastSeenLon != null) {
+                        val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+                        "Last seen near ${String.format(Locale.US, "%.4f, %.4f", saved.lastSeenLat, saved.lastSeenLon)} ($time)."
+                    } else {
+                        "Tap to reconnect or check your keys."
+                    }
+                    postAlertNotification(
+                        notificationId = AppConstants.NOTIFICATION_ID_DISCONNECT,
+                        title = "${AppConstants.APP_NAME} disconnected",
+                        text = lastSeenText,
+                        silent = isSilentNow || silent
+                    )
+                }
+                disconnectAlertJob = null
+            }
+        }
+    }
+
+    private fun postAlertNotification(
+        notificationId: Int,
+        title: String,
+        text: String,
+        silent: Boolean
+    ) {
+        if (!PermissionHelper.hasNotificationPermission(this)) return
+        val openPending = PendingIntent.getActivity(
+            this,
+            notificationId,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(this, AppConstants.NOTIFICATION_CHANNEL_ALERTS)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setSilent(silent)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(openPending)
+            .build()
+        try {
+            getSystemService(android.app.NotificationManager::class.java)
+                ?.notify(notificationId, notification)
+        } catch (_: SecurityException) {
+        }
+    }
+
     override fun onDestroy() {
+        disconnectAlertJob?.cancel()
         periodicSyncJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()

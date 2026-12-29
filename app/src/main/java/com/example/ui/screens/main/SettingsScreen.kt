@@ -30,9 +30,12 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Nfc
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -92,7 +95,11 @@ fun SettingsScreen(
     onToggleHaptics: (Boolean) -> Unit,
     onSendRawCommand: (String) -> Unit,
     onClearLogs: () -> Unit,
-    onCopiedToast: () -> Unit
+    onCopiedToast: () -> Unit,
+    onToggleLowBatteryAlert: (Boolean) -> Unit,
+    onToggleDisconnectAlert: (Boolean) -> Unit,
+    onOpenTapTag: () -> Unit,
+    onAddWidgetResult: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -240,6 +247,54 @@ fun SettingsScreen(
                     subtitle = "Subtle ticks on face taps, modes, and Connect/Find",
                     checked = settings.hapticsEnabled,
                     onCheckedChange = onToggleHaptics
+                )
+            }
+        }
+
+        // Phone Alerts & Quick Extras
+        item {
+            HardwareCard {
+                SectionHeader(title = "Phone Alerts & Shortcuts")
+                Spacer(Modifier.height(8.dp))
+                SettingSwitchRow(
+                    title = "Low-battery alert (≤ ${AppConstants.LOW_BATTERY_THRESHOLD_PCT}%)",
+                    subtitle = "Alerts once per charge cycle (resets above ${AppConstants.LOW_BATTERY_RESET_PCT}%)",
+                    checked = settings.lowBatteryAlertEnabled,
+                    onCheckedChange = onToggleLowBatteryAlert
+                )
+                SettingSwitchRow(
+                    title = "Unexpected disconnect alert",
+                    subtitle = "Waits 10s before notifying so brief pocket dips don't spam",
+                    checked = settings.disconnectAlertEnabled,
+                    onCheckedChange = onToggleDisconnectAlert
+                )
+                Spacer(Modifier.height(8.dp))
+                ActionRowButton(
+                    icon = Icons.Outlined.NotificationsOff,
+                    label = if (PermissionHelper.hasDndPolicyAccess(context)) {
+                        "Do Not Disturb Access (Enabled)"
+                    } else {
+                        "Allow Do Not Disturb Access (Phone Ringer)"
+                    },
+                    onClick = { PermissionHelper.openDndPolicySettings(context) },
+                    modifier = Modifier.testTag("settings_dnd_access_button")
+                )
+                Spacer(Modifier.height(8.dp))
+                ActionRowButton(
+                    icon = Icons.Outlined.Nfc,
+                    label = "Tap Tag Studio (NFC Sticker)",
+                    onClick = onOpenTapTag,
+                    modifier = Modifier.testTag("settings_tap_tag_button")
+                )
+                Spacer(Modifier.height(8.dp))
+                ActionRowButton(
+                    icon = Icons.Outlined.Widgets,
+                    label = "Add Home Screen Widget",
+                    onClick = {
+                        val pinned = com.example.widget.MeekiWidgetProvider.requestPinWidget(context)
+                        onAddWidgetResult(pinned)
+                    },
+                    modifier = Modifier.testTag("settings_add_widget_button")
                 )
             }
         }

@@ -121,6 +121,26 @@ data class ReminderItem(
     val fired: Boolean = false
 )
 
+enum class NfcTagType(
+    val label: String,
+    val shortCode: String,
+    val actionHint: String
+) {
+    LINK("Web Link", "URL", "Opens URL"),
+    UPI("UPI Pay", "UPI", "Pay via UPI"),
+    PHONE("Phone Call", "CALL", "Dials #"),
+    NOTE("Quick Note", "NOTE", "Shows text"),
+    CONTACT("Contact Card", "VCF", "Saves info")
+}
+
+data class NfcTagDraft(
+    val type: NfcTagType = NfcTagType.LINK,
+    val primaryValue: String = "",
+    val secondaryValue: String = "",
+    val tertiaryValue: String = "",
+    val lastWrittenMillis: Long = 0L
+)
+
 data class KeychainSettings(
     val guestMode: Boolean = false,
     val onboardingComplete: Boolean = false,
@@ -146,7 +166,13 @@ data class KeychainSettings(
     val lastSeenLat: Double? = null,
     val lastSeenLon: Double? = null,
     val lastSeenMillis: Long = 0L,
-    val reminders: List<ReminderItem> = emptyList()
+    val reminders: List<ReminderItem> = emptyList(),
+    val silentModeEnabled: Boolean = false,
+    val silentUntilMillis: Long = 0L,
+    val previousRingerMode: Int = 2, // AudioManager.RINGER_MODE_NORMAL
+    val lowBatteryAlertEnabled: Boolean = true,
+    val disconnectAlertEnabled: Boolean = true,
+    val lastNfcDraft: NfcTagDraft = NfcTagDraft()
 )
 
 @Keep
@@ -176,7 +202,8 @@ data class PermissionSnapshot(
     val phoneStateGranted: Boolean = false,
     val callLogGranted: Boolean = false,
     val contactsGranted: Boolean = false,
-    val locationGranted: Boolean = false
+    val locationGranted: Boolean = false,
+    val dndPolicyGranted: Boolean = false
 )
 
 sealed interface UiState<out T> {

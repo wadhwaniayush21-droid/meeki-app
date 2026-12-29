@@ -128,7 +128,7 @@ class KeychainNotificationListener : NotificationListenerService() {
 
         scope.launch {
             val settings = settingsStore.current()
-            if (settingsStore.isInQuietHours(settings)) return@launch
+            if (settingsStore.isKeychainMuted(settings)) return@launch
             if (!settings.enabledPackages.contains(sbn.packageName)) return@launch
             val label = AppConstants.DEFAULT_MIRRORED_APPS
                 .firstOrNull { it.packageName == sbn.packageName }?.label

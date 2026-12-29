@@ -536,6 +536,8 @@ class KeychainBleManager private constructor(
         }
     }
 
+    fun isUserInitiatedDisconnect(): Boolean = userRequestedDisconnect
+
     @SuppressLint("MissingPermission")
     private fun closeGattCleanly() {
         mtuFallbackJob?.cancel()
@@ -798,6 +800,7 @@ class KeychainBleManager private constructor(
     private fun updateOptimisticState(cmd: String) {
         when {
             cmd == "FIND" -> _telemetry.update { it.copy(findActive = true) }
+            cmd == "SLEEP" -> userRequestedDisconnect = true
             cmd == "DEMO:1" -> _telemetry.update { it.copy(demoAwake = true) }
             cmd == "DEMO:0" -> _telemetry.update { it.copy(demoAwake = false) }
             cmd == "CMD:IDLE" -> _telemetry.update { it.copy(isIdleAutoRotate = true) }
@@ -931,6 +934,14 @@ class KeychainBleManager private constructor(
             line == "EVT:FOUND" -> {
                 _telemetry.update { it.copy(findActive = false) }
                 _hapticEvents.tryEmit(KeychainHapticEvent.Alert)
+            }
+            line == "EVT:FIND_PHONE" || line == "FIND_PHONE" -> {
+                // Always rings audibly on alarm stream, never silenced by Silent Mode
+                com.example.service.FindPhoneAlertManager.startRinging(appContext)
+                _hapticEvents.tryEmit(KeychainHapticEvent.Alert)
+            }
+            line == "EVT:FIND_PHONE_STOP" -> {
+                com.example.service.FindPhoneAlertManager.stopRinging(appContext)
             }
             line == "EVT:RINGING" -> _telemetry.update {
                 it.copy(callBannerText = it.callBannerText ?: "${AppConstants.APP_NAME} ringing...")

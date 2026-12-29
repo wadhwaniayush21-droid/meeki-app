@@ -65,19 +65,23 @@ import com.example.ui.screens.main.FacesScreen
 import com.example.ui.screens.main.FeaturesScreen
 import com.example.ui.screens.main.HomeScreen
 import com.example.ui.screens.main.SettingsScreen
+import com.example.ui.screens.main.TapTagStudioScreen
 import com.example.ui.screens.onboarding.DeviceDiscoveryScreen
 import com.example.ui.screens.onboarding.LoginScreen
 import com.example.ui.screens.onboarding.PermissionSetupScreen
 import com.example.ui.screens.onboarding.SplashScreen
 import com.example.ui.theme.KeychainTheme
+import com.example.util.PermissionHelper
 import com.example.viewmodel.KeychainViewModel
 import com.google.firebase.auth.FirebaseAuth
+import androidx.compose.material3.SnackbarResult
 
 private const val ROUTE_SPLASH = "splash"
 private const val ROUTE_LOGIN = "login"
 private const val ROUTE_PERMISSIONS = "permissions"
 private const val ROUTE_DISCOVERY = "discovery"
 private const val ROUTE_MAIN = "main"
+private const val ROUTE_TAP_TAG = "tap_tag"
 
 private enum class MainTab(
     val label: String,
@@ -148,6 +152,30 @@ private fun KeychainAppRoot(viewModel: KeychainViewModel) {
         viewModel.snackbar.collect { msg ->
             snackbarHostState.showSnackbar(msg)
         }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.dndPromptEvents.collect { msg ->
+            val result = snackbarHostState.showSnackbar(
+                message = msg,
+                actionLabel = "Allow"
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                PermissionHelper.openDndPolicySettings(context)
+            }
+        }
+    }
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshPermissions()
+                com.example.widget.MeekiWidgetProvider.refreshAll(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(settings.hapticsEnabled) {
@@ -348,6 +376,8 @@ private fun KeychainAppRoot(viewModel: KeychainViewModel) {
                                     MainTab.HOME -> HomeScreen(
                                         telemetry = telemetry,
                                         settings = settings,
+                                        weather = weather,
+                                        nowPlaying = nowPlaying,
                                         onOpenDevicePicker = { navController.navigate(ROUTE_DISCOVERY) },
                                         onFindKeys = { viewModel.triggerFindKeys() },
                                         onSyncNow = { viewModel.syncNow() },
@@ -355,7 +385,15 @@ private fun KeychainAppRoot(viewModel: KeychainViewModel) {
                                         onSleepDevice = { viewModel.sleepDevice() },
                                         onSelectMode = { viewModel.sendMode(it) },
                                         onSimulatePet = { viewModel.simulatePetTap() },
-                                        onOpenMaps = { viewModel.openLastSeenInMaps() }
+                                        onOpenMaps = { viewModel.openLastSeenInMaps() },
+                                        onToggleSilentMode = { viewModel.toggleSilentMode() },
+                                        onEnableSilentFor = { durationMs, label -> viewModel.enableSilentFor(durationMs, label) },
+                                        onRefreshWeather = { viewModel.fetchWeatherByCity(settings.weatherCity) },
+                                        onMusicToggle = { viewModel.bleManager.toggleMusicPlayback() },
+                                        onMusicNext = {
+                                            viewModel.bleManager.dispatchPhoneMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_NEXT)
+                                            viewModel.emitMessage("Skipped to next track")
+                                        }
                                     )
 
                                     MainTab.FACES -> FacesScreen(
@@ -400,7 +438,8 @@ private fun KeychainAppRoot(viewModel: KeychainViewModel) {
                                             selectedTabIndex = MainTab.HOME.ordinal
                                         },
                                         onSaveOwnerPhone = { viewModel.saveEmergencyPhone(it) },
-                                        onFindKeychain = { viewModel.triggerFindKeys() }
+                                        onFindKeychain = { viewModel.triggerFindKeys() },
+                                        onOpenTapTag = { navController.navigate(ROUTE_TAP_TAG) }
                                     )
 
                                     MainTab.SETTINGS -> SettingsScreen(
@@ -441,7 +480,17 @@ private fun KeychainAppRoot(viewModel: KeychainViewModel) {
                                         onToggleHaptics = { viewModel.setHapticsEnabled(it) },
                                         onSendRawCommand = { viewModel.sendRawCommand(it) },
                                         onClearLogs = { viewModel.bleManager.clearLogs() },
-                                        onCopiedToast = { viewModel.emitMessage("Logs copied") }
+                                        onCopiedToast = { viewModel.emitMessage("Logs copied") },
+                                        onToggleLowBatteryAlert = { viewModel.setLowBatteryAlertEnabled(it) },
+                                        onToggleDisconnectAlert = { viewModel.setDisconnectAlertEnabled(it) },
+                                        onOpenTapTag = { navController.navigate(ROUTE_TAP_TAG) },
+                                        onAddWidgetResult = { pinned ->
+                                            if (pinned) {
+                                                viewModel.emitMessage("Follow the prompt to pin the meeki widget")
+                                            } else {
+                                                viewModel.emitMessage("Long-press your home screen -> Widgets -> meeki")
+                                            }
+                                        }
                                     )
                                 }
                             }
@@ -449,6 +498,15 @@ private fun KeychainAppRoot(viewModel: KeychainViewModel) {
                     }
                 }
                 }
+            }
+
+            composable(ROUTE_TAP_TAG) {
+                TapTagStudioScreen(
+                    settings = settings,
+                    onSaveDraft = { viewModel.saveNfcDraft(it) },
+                    onShowMessage = { viewModel.emitMessage(it) },
+                    onBack = { navController.popBackStack() }
+                )
             }
         }
 

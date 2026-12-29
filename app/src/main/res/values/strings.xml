@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">meeki</string>
+    <string name="widget_label">meeki Quick Controls</string>
+    <string name="widget_description">Toggle Silent Mode, Find Keys, and Sync right from your home screen.</string>
 </resources>
